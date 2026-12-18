@@ -63,23 +63,23 @@ The fork RPC has to serve recent state. `https://bsc-dataseed.bnbchain.org` answ
 
 ## Demo
 
-This is real output of `./demo/demo.sh` against an Anvil fork of BSC at block 140,071,358 on 2026-12-18, run on a fresh database.
+This is real output of `./demo/demo.sh` against an Anvil fork of BSC mainnet on 2026-12-19 (the swap landed in block 140,129,765).
 
 | Step | Result |
 |---|---|
-| 3. Quote 1 WBNB → USDT | V2 431.18 · V3 0.01% **431.57** · V3 0.05% 431.18 · V3 0.25% 429.96 · V3 1% 79.14 |
-| 6. Execute the signed intent | **FILLED** via V3 0.01%: quotedOut `431.567567853591754225`, realizedOut `431.567567853591754225` |
-| 7. Replay the same intent | **BLOCKED**: `nonce 11744110179541827031 was already used (replay)` |
+| 3. Quote 1 WBNB → USDT | V2 442.57 · V3 0.01% **443.40** · V3 0.05% 443.38 · V3 0.25% 441.35 · V3 1% 80.23 |
+| 6. Execute the signed intent | **FILLED** via V3 0.01%: quotedOut `443.404299087020659387`, realizedOut `443.404299087020659387` |
+| 7. Replay the same intent | **BLOCKED**: `nonce 11045213831781666970 was already used (replay)` |
 | 8. Sign and execute 5 WBNB | **BLOCKED**: `amountIn 5 WBNB exceeds the per-trade cap of 2 WBNB` |
-| 9. Change amountIn after signing | **BLOCKED**: `signature does not match this intent: recovered 0x7FaE…126d, expected 0xf39F…2266` |
+| 9. Change amountIn after signing | **BLOCKED**: `signature does not match this intent: recovered 0x779e…0062, expected 0xf39F…2266` |
 | 10. Permit2 drainer payload | **HIGH**: unlimited amount, unknown spender, never expires |
 | 11. `/api/wallet/transfers` | Both legs of the swap indexed after 1 s |
 
 On-chain, the wallet sent exactly two transactions for the swap. `realizedOut` comes from the swap receipt's `Transfer` logs:
 
 ```
-block 140071360  WBNB.approve(0x1b81D678…eB14 SwapRouter, 1000000000000000000)   # exactly 1 WBNB
-block 140071361  SwapRouter.exactInputSingle(...)  selector 0x414bf389
+block 140129764  WBNB.approve(0x1b81D678…eB14 SwapRouter, 1000000000000000000)   # exactly 1 WBNB
+block 140129765  SwapRouter.exactInputSingle(...)  selector 0x414bf389
 allowance(wallet, SwapRouter) afterwards: 0
 ```
 
@@ -119,13 +119,13 @@ allowance(wallet, SwapRouter) afterwards: 0
   "tokenOut": "USDT",
   "amountIn": "1",
   "bestRoute": "V3 0.01%",
-  "amountOut": "431.567567853591754225",
+  "amountOut": "443.404299087020659387",
   "routes": {
-    "V2": "431.177506356274911071",
-    "V3 0.01%": "431.567567853591754225",
-    "V3 0.05%": "431.181730434939354286",
-    "V3 0.25%": "429.955179132788995619",
-    "V3 1.0%": "79.136914973317501085"
+    "V2": "442.571531294141057686",
+    "V3 0.01%": "443.404299087020659387",
+    "V3 0.05%": "443.378960619739192251",
+    "V3 0.25%": "441.346580809794477238",
+    "V3 1.0%": "80.230240917070068915"
   }
 }
 
@@ -135,13 +135,13 @@ allowance(wallet, SwapRouter) afterwards: 0
     "tokenIn": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
     "tokenOut": "0x55d398326f99059fF775485246999027B3197955",
     "amountIn": "1000000000000000000",
-    "minAmountOut": "429409730014323795453",
-    "nonce": "11744110179541827031",
-    "deadline": 1797600034
+    "minAmountOut": "441187277591585556090",
+    "nonce": "11045213831781666970",
+    "deadline": 1797626363
   },
-  "signature": "0xceb5e7d9d2d70d4da5561a7e102859b2c726ea7ae76ac0b8052095a0a5717779311802ffa1d09e9ffbbedfd70e4d5aac59e3a9ad5fd9f7ad547625cc975aa5d51b",
+  "signature": "0x41cce21afbd155d33c2f61c3943fe1978db20a6004e220355fcd789bcca917c3505ec342aedcb8e6aad137b99fddda43fac3f7260d6f0c72581da3df6fd50ca81c",
   "route": "V3 0.01%",
-  "quotedOut": "431.567567853591754225"
+  "quotedOut": "443.404299087020659387"
 }
 
 == 5. Check the agent's own SwapIntent with the signature guard
@@ -160,10 +160,10 @@ allowance(wallet, SwapRouter) afterwards: 0
   "tokenIn": "WBNB",
   "tokenOut": "USDT",
   "route": "V3 0.01%",
-  "quotedOut": "431.567567853591754225",
-  "minAmountOut": "429.409730014323795453",
-  "realizedOut": "431.567567853591754225",
-  "txHash": "0x0b3f4fe83f5ea8d7549695396e44e3106e2a6b0b85db6b560a9a7751e0ee92f5",
+  "quotedOut": "443.404299087020659387",
+  "minAmountOut": "441.18727759158555609",
+  "realizedOut": "443.404299087020659387",
+  "txHash": "0x39d712a68c7a5c1f24e05bce190ec275c240ec7dadce3a2827faf7a79c66e1eb",
   "reasons": ""
 }
 ✓ swap FILLED
@@ -175,11 +175,11 @@ allowance(wallet, SwapRouter) afterwards: 0
   "tokenIn": "WBNB",
   "tokenOut": "USDT",
   "route": "V3 0.01%",
-  "quotedOut": "431.545686759896160798",
-  "minAmountOut": "429.409730014323795453",
+  "quotedOut": "443.382292736555914898",
+  "minAmountOut": "441.18727759158555609",
   "realizedOut": null,
   "txHash": null,
-  "reasons": "nonce 11744110179541827031 was already used (replay)"
+  "reasons": "nonce 11045213831781666970 was already used (replay)"
 }
 ✓ replay BLOCKED (nonce)
 
@@ -190,8 +190,8 @@ allowance(wallet, SwapRouter) afterwards: 0
   "tokenIn": "WBNB",
   "tokenOut": "USDT",
   "route": "V3 0.01%",
-  "quotedOut": "2157.509656141233837103",
-  "minAmountOut": "2146.722107860527667917",
+  "quotedOut": "2216.691432764977170399",
+  "minAmountOut": "2205.607975601152284547",
   "realizedOut": null,
   "txHash": null,
   "reasons": "amountIn 5 WBNB exceeds the per-trade cap of 2 WBNB"
@@ -206,10 +206,10 @@ allowance(wallet, SwapRouter) afterwards: 0
   "tokenOut": "USDT",
   "route": null,
   "quotedOut": null,
-  "minAmountOut": "429.387958326096679994",
+  "minAmountOut": "441.165381272873135323",
   "realizedOut": null,
   "txHash": null,
-  "reasons": "signature does not match this intent: recovered 0x7FaE50CDf9e1e545fE68737673EF44DcFDAA126d, expected 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (a field was changed after signing, or another key signed it)"
+  "reasons": "signature does not match this intent: recovered 0x779e4dd5012B381E80BF553903594A3B68330062, expected 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (a field was changed after signing, or another key signed it)"
 }
 ✓ tampered intent BLOCKED (signature)
 
@@ -229,31 +229,31 @@ allowance(wallet, SwapRouter) afterwards: 0
 == 11. Transfers indexed from chain logs (/api/wallet/transfers)
 [
   {
-    "txHash": "0x0b3f4fe83f5ea8d7549695396e44e3106e2a6b0b85db6b560a9a7751e0ee92f5",
+    "txHash": "0x39d712a68c7a5c1f24e05bce190ec275c240ec7dadce3a2827faf7a79c66e1eb",
     "logIndex": 1,
-    "blockNumber": 140071361,
+    "blockNumber": 140129765,
     "token": "WBNB",
     "fromAddr": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
     "toAddr": "0x172fcD41E0913e95784454622d1c3724f546f849",
     "amount": "1"
   },
   {
-    "txHash": "0x0b3f4fe83f5ea8d7549695396e44e3106e2a6b0b85db6b560a9a7751e0ee92f5",
+    "txHash": "0x39d712a68c7a5c1f24e05bce190ec275c240ec7dadce3a2827faf7a79c66e1eb",
     "logIndex": 0,
-    "blockNumber": 140071361,
+    "blockNumber": 140129765,
     "token": "USDT",
     "fromAddr": "0x172fcD41E0913e95784454622d1c3724f546f849",
     "toAddr": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
-    "amount": "431.567567853591754225"
+    "amount": "443.404299087020659387"
   }
 ]
 ✓ swap transfers indexed after 1s
 
 == 12. Balances after
 {
-  "BNB": "9996.999753177",
+  "BNB": "9996.999744443",
   "WBNB": "2",
-  "USDT": "431.567567853591754225",
+  "USDT": "443.404299087020659387",
   "USDC": "0",
   "BUSD": "0",
   "CAKE": "0"
