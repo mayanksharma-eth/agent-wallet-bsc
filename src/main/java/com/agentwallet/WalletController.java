@@ -22,7 +22,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 public class WalletController {
 
-    public record IntentRequest(String tokenIn, String tokenOut, String amount, Integer slippageBps) {}
+    /** minAmountOut (token units) makes it a limit order and overrides slippageBps. */
+    public record IntentRequest(String tokenIn, String tokenOut, String amount, Integer slippageBps, String minAmountOut,
+                                Boolean allowPartialFill) {}
 
     public record ExecuteRequest(SwapIntent intent, String signature) {}
 
@@ -45,7 +47,7 @@ public class WalletController {
 
     @GetMapping("/wallet")
     public Map<String, Object> info() {
-        return Map.of("address", chain.wallet(), "chainId", props.chainId(), "policy", policy.policy());
+        return Map.of("address", chain.wallet(), "chainId", props.chainId(), "policy", policy.policy(), "dexes", props.dexes());
     }
 
     /** The owner's control: replaces the live policy until restart. Deliberately not one of the agent's tools. */
@@ -72,7 +74,8 @@ public class WalletController {
     /** The agent's signing step: returns a signed SwapIntent. Nothing is executed. */
     @PostMapping("/intents")
     public SignedIntent sign(@RequestBody IntentRequest r) {
-        return wallet.signIntent(r.tokenIn(), r.tokenOut(), r.amount(), r.slippageBps() == null ? 50 : r.slippageBps());
+        return wallet.signIntent(r.tokenIn(), r.tokenOut(), r.amount(), r.slippageBps() == null ? 50 : r.slippageBps(),
+                r.minAmountOut(), Boolean.TRUE.equals(r.allowPartialFill()));
     }
 
     @PostMapping("/intents/execute")

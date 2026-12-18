@@ -12,14 +12,18 @@ CREATE TABLE IF NOT EXISTS trades (
   token_in       VARCHAR(42),
   token_out      VARCHAR(42),
   amount_in      VARCHAR(80),
-  route          VARCHAR(20),
+  route          VARCHAR(400),
   quoted_out     VARCHAR(80),
   min_amount_out VARCHAR(80),
   realized_out   VARCHAR(80),
   nonce          VARCHAR(80),
-  tx_hash        VARCHAR(66),
+  tx_hash        VARCHAR(1000),
   reasons        VARCHAR(4000)
 );
+
+-- A split trade has several legs, each with its own route and transaction. Widens tables made before splits.
+ALTER TABLE trades ALTER COLUMN route SET DATA TYPE VARCHAR(400);
+ALTER TABLE trades ALTER COLUMN tx_hash SET DATA TYPE VARCHAR(1000);
 
 CREATE TABLE IF NOT EXISTS transfers (
   tx_hash      VARCHAR(66) NOT NULL,

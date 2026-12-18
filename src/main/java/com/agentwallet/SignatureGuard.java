@@ -83,7 +83,7 @@ public class SignatureGuard {
             JsonNode v = field.getValue();
             switch (field.getKey()) {
                 case "spender" -> {
-                    if (!knownSpender(v.asText())) high.add("spender " + v.asText() + " is not a known PancakeSwap router");
+                    if (!knownSpender(v.asText())) high.add("spender " + v.asText() + " is not one of the wallet's DEX routers (" + dexNames() + ")");
                 }
                 case "amount", "value" -> {
                     if (uint(v).compareTo(UNLIMITED) >= 0) high.add("unlimited " + field.getKey() + " (" + v.asText() + ")");
@@ -103,7 +103,11 @@ public class SignatureGuard {
     }
 
     private boolean knownSpender(String address) {
-        return address.equalsIgnoreCase(props.pancake().v2Router()) || address.equalsIgnoreCase(props.pancake().v3Router());
+        return props.dexes().stream().anyMatch(d -> d.router().equalsIgnoreCase(address));
+    }
+
+    private String dexNames() {
+        return String.join(", ", props.dexes().stream().map(WalletProperties.Dex::name).toList());
     }
 
     private static BigInteger uint(JsonNode n) {

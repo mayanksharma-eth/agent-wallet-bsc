@@ -17,7 +17,7 @@ class SignatureGuardTest {
         Verdict v = guard.check(Files.readString(Path.of("demo/permit2-drainer.json")));
         assertThat(v.risk()).isEqualTo(Risk.HIGH);
         assertThat(v.reasons()).anyMatch(r -> r.startsWith("unlimited amount"))
-                .anyMatch(r -> r.contains("is not a known PancakeSwap router"));
+                .anyMatch(r -> r.contains("is not one of the wallet's DEX routers"));
     }
 
     @Test

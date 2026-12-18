@@ -24,7 +24,9 @@ public class WalletTools {
         this.store = store;
     }
 
-    @Tool(name = "quote_swap", description = "Quote a PancakeSwap swap on BNB Smart Chain. Compares V2 and each V3 fee tier and returns the best route. Read-only.")
+    @Tool(name = "quote_swap", description = "Quote a swap on BNB Smart Chain across every pool of the wallet's DEXes (PancakeSwap and "
+            + "Uniswap, V2 and each V3 fee tier). Returns each pool's quote and the plan the owner's routing mode picks: one pool, a "
+            + "split across DEXes, or the winner of a solver competition. Read-only.")
     public QuoteView quoteSwap(
             @ToolParam(description = "token to sell: WBNB, USDT, USDC, BUSD, CAKE or its address") String tokenIn,
             @ToolParam(description = "token to buy: WBNB, USDT, USDC, BUSD, CAKE or its address") String tokenOut,
@@ -34,13 +36,20 @@ public class WalletTools {
 
     @Tool(name = "swap", description = "Swap tokens from the agent wallet. Signs an EIP-712 SwapIntent, then executes it only if "
             + "the signature, nonce, policy (allowlist, per-trade cap, slippage, deadline) and an on-chain simulation all pass. "
-            + "Approves the exact amount only. Returns status FILLED, BLOCKED (with reasons) or FAILED.")
+            + "Routes by the owner's routing mode (one pool, a split across DEXes, or a solver competition) and approves the "
+            + "exact amount only. For a limit order give minAmountOut; with allowPartialFill only the parts that pay at least "
+            + "that price fill and the rest stays in the wallet. Returns status FILLED, PARTIAL, BLOCKED (with reasons) or FAILED.")
     public Trade swap(
             @ToolParam(description = "token to sell: WBNB, USDT, USDC, BUSD, CAKE or its address") String tokenIn,
             @ToolParam(description = "token to buy: WBNB, USDT, USDC, BUSD, CAKE or its address") String tokenOut,
             @ToolParam(description = "amount of tokenIn in token units, e.g. \"0.5\"") String amount,
-            @ToolParam(required = false, description = "max slippage in basis points; default 50 (0.5%)") Integer slippageBps) {
-        SignedIntent signed = wallet.signIntent(tokenIn, tokenOut, amount, slippageBps == null ? 50 : slippageBps);
+            @ToolParam(required = false, description = "max slippage in basis points; default 50 (0.5%)") Integer slippageBps,
+            @ToolParam(required = false, description = "limit order: the least tokenOut to accept for the whole amount, in token "
+                    + "units, e.g. \"900\"; overrides slippageBps") String minAmountOut,
+            @ToolParam(required = false, description = "true to fill only the parts that pay at least minAmountOut / amount and "
+                    + "keep the rest; default false: all of it or nothing") Boolean allowPartialFill) {
+        SignedIntent signed = wallet.signIntent(tokenIn, tokenOut, amount, slippageBps == null ? 50 : slippageBps, minAmountOut,
+                Boolean.TRUE.equals(allowPartialFill));
         return wallet.execute(signed.intent(), signed.signature());
     }
 
@@ -57,7 +66,7 @@ public class WalletTools {
         return wallet.balances();
     }
 
-    @Tool(name = "get_trades", description = "Recent swap attempts, newest first: FILLED, BLOCKED or FAILED with reasons and tx hash.")
+    @Tool(name = "get_trades", description = "Recent swap attempts, newest first: FILLED, PARTIAL, BLOCKED or FAILED with reasons and tx hashes.")
     public List<Trade> getTrades(@ToolParam(required = false, description = "how many; default 20") Integer limit) {
         return store.trades(limit == null ? 20 : limit);
     }

@@ -17,6 +17,11 @@ if (( have < 10 )); then
 fi
 echo "Demo wallet: $(curl -sf "$API/api/wallet/balances" | jq -c .)"
 
+# A fresh fork fetches each pool's state from the upstream RPC the first time it is quoted, which can take a minute.
+# Quote once now so the first chat swap doesn't wait for it.
+echo "Warming the fork's pool cache..."
+for amount in 1 100; do curl -sf "$API/api/quote?tokenIn=WBNB&tokenOut=USDT&amount=$amount" >/dev/null || true; done
+
 command -v cloudflared >/dev/null || { echo "Install cloudflared first: brew install cloudflared"; exit 1; }
 echo "While the tunnel is open, anyone with its URL can use the chat, the REST API and MCP on this fork."
 echo "Share the https://...trycloudflare.com URL printed below."

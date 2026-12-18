@@ -22,7 +22,7 @@ class PolicyEngineTest {
     private final PolicyEngine policy = new PolicyEngine(TestProps.props());
 
     private static SwapIntent intent(BigInteger amountIn, BigInteger minOut, long deadline) {
-        return new SwapIntent(WBNB, USDT, amountIn, minOut, BigInteger.valueOf(7), deadline);
+        return new SwapIntent(WBNB, USDT, amountIn, minOut, BigInteger.valueOf(7), deadline, false);
     }
 
     @Test
@@ -57,14 +57,18 @@ class PolicyEngineTest {
 
     @Test
     void ownerCanRaiseTheCapButOnlyWithValidValues() {
-        policy.update(new Policy(100, Map.of("wbnb", new BigDecimal("10"), "USDT", new BigDecimal("1000"))));
+        policy.update(new Policy(100, Map.of("wbnb", new BigDecimal("10"), "USDT", new BigDecimal("1000")), null));
         assertThat(policy.check(intent(ONE.multiply(BigInteger.valueOf(5)), MIN_OUT, NOW + 300), QUOTE, NOW, false)).isEmpty();
 
-        assertThatThrownBy(() -> policy.update(new Policy(100, Map.of("DOGE", BigDecimal.ONE))))
+        assertThatThrownBy(() -> policy.update(new Policy(100, Map.of("DOGE", BigDecimal.ONE), null)))
                 .hasMessage("DOGE is not on the token allowlist");
-        assertThatThrownBy(() -> policy.update(new Policy(100, Map.of("WBNB", new BigDecimal("-1")))))
+        assertThatThrownBy(() -> policy.update(new Policy(100, Map.of("WBNB", new BigDecimal("-1")), null)))
                 .hasMessage("the cap for WBNB must be zero or more");
-        assertThatThrownBy(() -> policy.update(new Policy(20_000, Map.of()))).hasMessage("maxSlippageBps must be between 0 and 10000");
+        assertThatThrownBy(() -> policy.update(new Policy(20_000, Map.of(), null))).hasMessage("maxSlippageBps must be between 0 and 10000");
+        assertThatThrownBy(() -> policy.update(new Policy(100, Map.of(), "fastest")))
+                .hasMessage("routing must be one of [best, split, competition]");
         assertThat(policy.policy().perTradeCap()).containsEntry("WBNB", new BigDecimal("10"));   // rejected edits change nothing
+        assertThat(policy.policy().routing()).isEqualTo("best");   // left out: unchanged
+        assertThat(policy.update(new Policy(100, Map.of(), " Competition")).routing()).isEqualTo("competition");
     }
 }

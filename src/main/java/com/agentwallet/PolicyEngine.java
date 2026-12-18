@@ -24,7 +24,7 @@ public class PolicyEngine {
 
     public PolicyEngine(WalletProperties props) {
         this.props = props;
-        this.current = props.policy();
+        this.current = validated(props.policy(), "best");
     }
 
     public Policy policy() {
@@ -33,6 +33,13 @@ public class PolicyEngine {
 
     /** Replaces the live policy after validating it. In memory only: a restart goes back to the config values. */
     public Policy update(Policy p) {
+        current = validated(p, current.routing());
+        log.info("policy changed: {}", current);
+        return current;
+    }
+
+    /** routing may be left out: it then stays as it was. */
+    private Policy validated(Policy p, String routing) {
         if (p == null || p.perTradeCap() == null) throw new IllegalArgumentException("maxSlippageBps and perTradeCap are required");
         if (p.maxSlippageBps() < 0 || p.maxSlippageBps() > 10_000) {
             throw new IllegalArgumentException("maxSlippageBps must be between 0 and 10000");
@@ -44,9 +51,9 @@ public class PolicyEngine {
             if (cap == null || cap.signum() < 0) throw new IllegalArgumentException("the cap for " + symbol + " must be zero or more");
             caps.put(symbol, cap);
         });
-        current = new Policy(p.maxSlippageBps(), Collections.unmodifiableMap(caps));
-        log.info("policy changed: {}", current);
-        return current;
+        String r = p.routing() == null ? routing : p.routing().trim().toLowerCase();
+        if (!Solver.ROUTING.contains(r)) throw new IllegalArgumentException("routing must be one of " + Solver.ROUTING);
+        return new Policy(p.maxSlippageBps(), Collections.unmodifiableMap(caps), r);
     }
 
     /**

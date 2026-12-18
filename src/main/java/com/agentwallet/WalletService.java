@@ -1,19 +1,20 @@
 package com.agentwallet;
 
-import com.agentwallet.Pancake.Quote;
+import com.agentwallet.Dexes.Route;
+import com.agentwallet.Solver.Leg;
+import com.agentwallet.Solver.Plan;
 import com.agentwallet.Store.Trade;
 import com.agentwallet.WalletProperties.Token;
 import java.math.BigInteger;
+import java.math.MathContext;
 import java.security.SecureRandom;
 import java.security.SignatureException;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -29,7 +30,7 @@ import org.web3j.utils.Numeric;
 
 /**
  * Quote, sign and execute. execute() is the single choke point:
- * signature → policy (incl. nonce) → burn nonce → exact approval → simulate → send.
+ * signature → solve + policy (incl. nonce) → burn nonce → exact approval per router → simulate every leg → send.
  */
 @Service
 public class WalletService {
@@ -40,24 +41,24 @@ public class WalletService {
     private static final Token BNB = new Token("native", 18);
     private static final Logger log = LoggerFactory.getLogger(WalletService.class);
 
-    public record QuoteView(String tokenIn, String tokenOut, String amountIn, String bestRoute, String amountOut,
-                            Map<String, String> routes) {}
+    public record QuoteView(String tokenIn, String tokenOut, String amountIn, String routing, String bestRoute,
+                            String amountOut, Map<String, String> routes) {}
 
     public record SignedIntent(SwapIntent intent, String signature, String route, String quotedOut) {}
 
     private final WalletProperties props;
     private final Chain chain;
-    private final Pancake pancake;
+    private final Dexes dexes;
     private final IntentSigner signer;
     private final PolicyEngine policy;
     private final Store store;
     private final SecureRandom random = new SecureRandom();
 
-    public WalletService(WalletProperties props, Chain chain, Pancake pancake, IntentSigner signer,
+    public WalletService(WalletProperties props, Chain chain, Dexes dexes, IntentSigner signer,
                          PolicyEngine policy, Store store) {
         this.props = props;
         this.chain = chain;
-        this.pancake = pancake;
+        this.dexes = dexes;
         this.signer = signer;
         this.policy = policy;
         this.store = store;
@@ -66,30 +67,37 @@ public class WalletService {
     public QuoteView quote(String tokenIn, String tokenOut, String amount) {
         Token in = require(tokenIn), out = require(tokenOut);
         BigInteger amountIn = in.toRaw(amount);
-        List<Quote> quotes = quoteRoutes(in, out, amountIn);
-        Quote best = quotes.stream().max(Comparator.comparing(Quote::amountOut))
-                .orElseThrow(() -> new IllegalArgumentException("no PancakeSwap V2/V3 single-hop route for this pair"));
-        var routes = new LinkedHashMap<String, String>();
-        quotes.forEach(q -> routes.put(q.route(), out.format(q.amountOut())));
-        return new QuoteView(props.symbol(tokenIn), props.symbol(tokenOut), in.format(amountIn), best.route(),
+        Solver solver = solver(in, out, amountIn);
+        Map<String, String> routes = quoteRoutes(solver, in, out, amountIn);
+        Plan best = solve(solver, in, out, null).orElseThrow(this::noRoute);
+        return new QuoteView(props.symbol(tokenIn), props.symbol(tokenOut), in.format(amountIn), routing(), best.describe(),
                 out.format(best.amountOut()), routes);
     }
 
-    /** Builds a SwapIntent from the live best quote and signs it with the agent key. Does not execute. */
-    public SignedIntent signIntent(String tokenIn, String tokenOut, String amount, int slippageBps) {
+    /**
+     * Builds a SwapIntent from the live winning plan and signs it with the agent key. Does not execute.
+     * @param limit minAmountOut in tokenOut units, or null to take the plan's output less slippageBps
+     */
+    public SignedIntent signIntent(String tokenIn, String tokenOut, String amount, int slippageBps, String limit,
+                                   boolean allowPartialFill) {
         if (slippageBps < 0 || slippageBps > 10_000) throw new IllegalArgumentException("slippageBps must be 0..10000");
         Token in = require(tokenIn), out = require(tokenOut);
         BigInteger amountIn = in.toRaw(amount);
-        Quote best = quoteRoutes(in, out, amountIn).stream().max(Comparator.comparing(Quote::amountOut))
-                .orElseThrow(() -> new IllegalArgumentException("no PancakeSwap V2/V3 single-hop route for this pair"));
-        BigInteger minOut = best.amountOut().multiply(BPS.subtract(BigInteger.valueOf(slippageBps))).divide(BPS);
+        Solver solver = solver(in, out, amountIn);
+        quoteRoutes(solver, in, out, amountIn);
+        Plan best = solve(solver, in, out, null).orElseThrow(this::noRoute);
+        BigInteger minOut = limit != null ? out.toRaw(limit)
+                : best.amountOut().multiply(BPS.subtract(BigInteger.valueOf(slippageBps))).divide(BPS);
         var intent = new SwapIntent(in.address(), out.address(), amountIn, minOut, new BigInteger(64, random),
-                Instant.now().getEpochSecond() + INTENT_TTL_SECONDS);
+                Instant.now().getEpochSecond() + INTENT_TTL_SECONDS, allowPartialFill);
         String signature = signer.sign(intent);
+        String symbolOut = props.symbol(out.address());
         Progress.ok("sign", "EIP-712 SwapIntent signed by the agent key", Map.of("nonce", intent.nonce().toString(),
-                "minOut", out.format(minOut) + " " + props.symbol(out.address()), "slippage", slippageBps / 100.0 + "%",
-                "deadline", intent.deadline(), "domain", "AgentWallet · v1 · chainId " + props.chainId()));
-        return new SignedIntent(intent, signature, best.route(), out.format(best.amountOut()));
+                "minOut", out.format(minOut) + " " + symbolOut,
+                "slippage", limit != null ? "limit " + price(in, out, amountIn, minOut) + " " + symbolOut : slippageBps / 100.0 + "%",
+                "partial", allowPartialFill, "deadline", intent.deadline(),
+                "domain", "AgentWallet · v1 · chainId " + props.chainId()));
+        return new SignedIntent(intent, signature, best.describe(), out.format(best.amountOut()));
     }
 
     // ponytail: one global lock serialises sends from the single wallet (tx nonces); per-wallet queues if there are many wallets
@@ -107,59 +115,131 @@ public class WalletService {
             return record(intent, "BLOCKED", null, null, null, "signature is malformed: " + e.getMessage());
         }
 
-        Progress.run("policy", "Fresh quote, then token allowlist, per-trade cap, slippage, deadline and nonce");
+        Progress.run("policy", "Fresh quotes from every solver, then token allowlist, per-trade cap, slippage, deadline and nonce");
 
-        boolean allowlisted = props.symbol(intent.tokenIn()) != null && props.symbol(intent.tokenOut()) != null;
-        Optional<Quote> best = allowlisted && intent.amountIn().signum() > 0
-                ? pancake.best(intent.tokenIn(), intent.tokenOut(), intent.amountIn())
-                : Optional.empty();
-        var reasons = new ArrayList<>(policy.check(intent, best.map(Quote::amountOut).orElse(null),
+        Token in = props.token(intent.tokenIn()), out = props.token(intent.tokenOut());
+        boolean quotable = in != null && out != null && intent.amountIn().signum() > 0;
+        Solver solver = quotable ? solver(in, out, intent.amountIn()) : null;
+        Optional<Plan> best = quotable ? Solver.winner(solver.bids(routing(), null)) : Optional.empty();
+        var reasons = new ArrayList<>(policy.check(intent, best.map(Plan::amountOut).orElse(null),
                 Instant.now().getEpochSecond(), store.nonceUsed(intent.nonce())));
-        if (allowlisted && intent.amountIn().signum() > 0 && best.isEmpty()) {
-            reasons.add("no PancakeSwap V2/V3 single-hop route with liquidity");
+        if (quotable && best.isEmpty()) reasons.add("no pool on " + dexNames() + " has liquidity for this pair");
+        boolean shortOfMin = best.isPresent() && best.get().amountOut().compareTo(intent.minAmountOut()) < 0;
+        String symbolIn = props.symbol(intent.tokenIn()), symbolOut = props.symbol(intent.tokenOut());
+        if (shortOfMin && !intent.allowPartialFill()) {
+            reasons.add("the best fill now pays %s %s, below minAmountOut %s %s; with allowPartialFill only the parts that meet that price would fill"
+                    .formatted(out.format(best.get().amountOut()), symbolOut, out.format(intent.minAmountOut()), symbolOut));
         }
         if (!reasons.isEmpty()) {
             Progress.fail("policy", String.join("; ", reasons));
             return record(intent, "BLOCKED", best.orElse(null), null, null, String.join("; ", reasons));
         }
-        String symbolIn = props.symbol(intent.tokenIn());
         Progress.ok("policy", "All checks passed", Map.of("cap", policy.policy().perTradeCap().get(symbolIn) + " " + symbolIn,
-                "maxSlippage", policy.policy().maxSlippageBps() / 100.0 + "%"));
+                "maxSlippage", policy.policy().maxSlippageBps() / 100.0 + "%", "routing", routing(), "plan", best.get().describe()));
+
+        Plan plan = best.get();
+        if (shortOfMin) {   // allowPartialFill: re-solve for only the parts that pay the limit price
+            Optional<Plan> partial = solve(solver, in, out, intent.minAmountOut());
+            if (partial.isEmpty()) {
+                return record(intent, "BLOCKED", plan, null, null, "no part of the trade pays the limit price of "
+                        + price(in, out, intent.amountIn(), intent.minAmountOut()) + " " + symbolOut + " per " + symbolIn);
+            }
+            plan = partial.get();
+        }
         if (!store.useNonce(intent.nonce())) {
             Progress.fail("nonce", "Nonce already used: replay");
-            return record(intent, "BLOCKED", best.get(), null, null, "nonce " + intent.nonce() + " was already used (replay)");
+            return record(intent, "BLOCKED", plan, null, null, "nonce " + intent.nonce() + " was already used (replay)");
         }
-
         Progress.ok("nonce", "Nonce burned: this intent can never run again", Map.of("nonce", intent.nonce().toString()));
+        return fill(intent, plan, shortOfMin, in, out);
+    }
 
-        Quote quote = best.get();
-        String router = pancake.router(quote);
-        String amountIn = props.token(intent.tokenIn()).format(intent.amountIn()) + " " + symbolIn;
-        var stage = new AtomicReference<>("approve");
+    /**
+     * Exact approval per router, then every leg simulated before any is sent, then the legs one by one.
+     * Each leg's router enforces its own minimum on-chain: its share of minAmountOut by quote for a full fill,
+     * the limit price times its amount for a partial fill.
+     */
+    private Trade fill(SwapIntent intent, Plan plan, boolean partial, Token in, Token out) {
+        String symbolIn = props.symbol(intent.tokenIn()), symbolOut = props.symbol(intent.tokenOut());
+        var totals = new LinkedHashMap<String, BigInteger>();
+        plan.legs().forEach(l -> totals.merge(l.route().router(), l.amountIn(), BigInteger::add));
+        var approved = new ArrayList<String>();
+        var ready = new LinkedHashMap<Leg, String>();
+        var problems = new ArrayList<String>();
         try {
-            Progress.run("approve", "approve(router, exactly " + amountIn + ")");
-            String approveTx = approveExact(intent.tokenIn(), router, intent.amountIn());
-            Progress.ok("approve", approveTx == null ? "Allowance was already exactly " + amountIn : "Exact approval mined: " + amountIn,
-                    approveTx == null ? Map.of("spender", router) : Map.of("spender", router, "tx", approveTx));
-            String calldata = pancake.swapCalldata(quote, intent, chain.wallet());
-            String fn = quote.fee() == 0 ? "swapExactTokensForTokens" : "exactInputSingle";
-            stage.set("simulate");
-            Progress.run("simulate", "eth_call " + fn + " with the exact calldata", Map.of("router", router, "fn", fn, "route", quote.route()));
-            TransactionReceipt receipt = chain.send(router, calldata, () -> {
-                Progress.ok("simulate", "Dry run passed: no revert", Map.of("router", router, "fn", fn,
-                        "selector", calldata.substring(0, 10), "bytes", (calldata.length() - 2) / 2, "calldata", calldata));
-                stage.set("send");
-                Progress.run("send", "Signing the transaction, sending it to the fork, waiting for the receipt");
-            });
-            BigInteger got = received(receipt, intent.tokenOut());
-            Progress.ok("send", "Mined", Map.of("tx", receipt.getTransactionHash(), "block", receipt.getBlockNumber().toString(),
-                    "gas", receipt.getGasUsed().toString(), "transfers", transfers(receipt)));
-            return record(intent, "FILLED", quote, got, receipt.getTransactionHash(), "");
+            for (var e : totals.entrySet()) {
+                String router = e.getKey(), dex = dexName(router), amount = in.format(e.getValue()) + " " + symbolIn;
+                var data = Map.<String, Object>of("spender", router, "dex", dex, "amount", amount);
+                Progress.run("approve", "approve(" + dex + " router, exactly " + amount + ")", data);
+                approved.add(router);
+                String tx = approveExact(intent.tokenIn(), router, e.getValue());
+                Progress.ok("approve", tx == null ? "Allowance was already exactly " + amount : "Exact approval mined: " + amount,
+                        tx == null ? data : with(data, "tx", tx));
+            }
         } catch (Exception e) {
-            Progress.fail(stage.get(), e.getMessage());
-            revoke(intent.tokenIn(), router);
-            return record(intent, "FAILED", quote, null, null, e.getMessage());
+            Progress.fail("approve", e.getMessage());
+            revoke(intent.tokenIn(), approved);
+            return record(intent, "FAILED", plan, null, null, e.getMessage());
         }
+
+        int n = plan.legs().size(), i = 0;
+        for (Leg l : plan.legs()) {
+            BigInteger legMin = partial
+                    ? ceilDiv(l.amountIn().multiply(intent.minAmountOut()), intent.amountIn())
+                    : ceilDiv(l.quotedOut().multiply(intent.minAmountOut()), plan.amountOut());
+            String calldata = dexes.swapCalldata(l.route(), intent.tokenIn(), intent.tokenOut(), l.amountIn(), legMin,
+                    intent.deadline(), chain.wallet());
+            var leg = legInfo(l, ++i, n, in, out);
+            Progress.run("simulate", "eth_call " + l.route().function() + " on " + l.route().label() + " with the exact calldata", leg);
+            Optional<String> revert = chain.simulate(l.route().router(), calldata);
+            if (revert.isPresent()) {
+                Progress.fail("simulate", l.route().label() + ": " + revert.get());
+                problems.add(l.route().label() + " reverted in simulation: " + revert.get());
+                if (!intent.allowPartialFill()) break;
+                continue;
+            }
+            Progress.ok("simulate", "Dry run passed: no revert", with(with(with(with(leg, "selector", calldata.substring(0, 10)),
+                    "bytes", (calldata.length() - 2) / 2), "calldata", calldata), "minOut", out.format(legMin) + " " + symbolOut));
+            ready.put(l, calldata);
+        }
+        if (ready.isEmpty() || (!problems.isEmpty() && !intent.allowPartialFill())) {
+            revoke(intent.tokenIn(), approved);
+            return record(intent, "FAILED", plan, null, null, String.join("; ", problems));
+        }
+
+        var filled = new ArrayList<Leg>();
+        var txs = new ArrayList<String>();
+        BigInteger got = BigInteger.ZERO;
+        i = 0;
+        for (var e : ready.entrySet()) {
+            Leg l = e.getKey();
+            var leg = legInfo(l, ++i, ready.size(), in, out);
+            Progress.run("send", "Leg " + i + "/" + ready.size() + ": " + leg.get("amount") + " into " + l.route().label(), leg);
+            try {
+                TransactionReceipt receipt = chain.send(l.route().router(), e.getValue());
+                got = got.add(received(receipt, intent.tokenOut()));
+                filled.add(l);
+                txs.add(receipt.getTransactionHash());
+                Progress.ok("send", "Mined", with(with(with(with(leg, "tx", receipt.getTransactionHash()),
+                        "block", receipt.getBlockNumber().toString()), "gas", receipt.getGasUsed().toString()), "transfers", transfers(receipt)));
+            } catch (Exception ex) {
+                Progress.fail("send", l.route().label() + ": " + ex.getMessage());
+                problems.add(l.route().label() + " failed: " + ex.getMessage());
+                if (!intent.allowPartialFill()) break;
+            }
+        }
+        revoke(intent.tokenIn(), approved);
+
+        BigInteger filledIn = filled.stream().map(Leg::amountIn).reduce(BigInteger.ZERO, BigInteger::add);
+        if (filled.isEmpty()) return record(intent, "FAILED", plan, null, null, String.join("; ", problems));
+        Plan done = new Plan(plan.solver(), filled);
+        if (filledIn.equals(intent.amountIn())) return record(intent, "FILLED", done, got, String.join(",", txs), "");
+        String why = "partial fill: %s of %s %s filled at or above %s %s per %s; the rest stays in the wallet".formatted(
+                in.format(filledIn), in.format(intent.amountIn()), symbolIn,
+                price(in, out, intent.amountIn(), intent.minAmountOut()), symbolOut, symbolIn);
+        if (!intent.allowPartialFill()) why += "; the intent asked for all or nothing, but legs are separate transactions";
+        if (!problems.isEmpty()) why += "; " + String.join("; ", problems);
+        return record(intent, "PARTIAL", done, got, String.join(",", txs), why);
     }
 
     public Map<String, String> balances() {
@@ -176,30 +256,104 @@ public class WalletService {
         return chain.send(token, approve(spender, amount)).getTransactionHash();
     }
 
-    /** All routes for the pair, reported to the chat page as they come back. */
-    private List<Quote> quoteRoutes(Token in, Token out, BigInteger amountIn) {
-        String symbolOut = props.symbol(out.address());
-        Progress.run("quote", "eth_call PancakeSwap V2 getAmountsOut and V3 QuoterV2 for " + in.format(amountIn) + " "
-                + props.symbol(in.address()) + " → " + symbolOut);
-        List<Quote> quotes = pancake.quotes(in.address(), out.address(), amountIn);
-        var routes = new LinkedHashMap<String, String>();
-        quotes.forEach(q -> routes.put(q.route(), out.format(q.amountOut())));
-        quotes.stream().max(Comparator.comparing(Quote::amountOut)).ifPresentOrElse(
-                best -> Progress.ok("quote", "Best route " + best.route() + ": " + out.format(best.amountOut()) + " " + symbolOut,
-                        Map.of("routes", routes, "best", best.route(), "router", pancake.router(best), "token", symbolOut)),
-                () -> Progress.fail("quote", "No route with liquidity"));
-        return quotes;
+    private Solver solver(Token in, Token out, BigInteger amountIn) {
+        return new Solver(dexes.routes(), amountIn, (r, a) -> dexes.quote(r, in.address(), out.address(), a));
     }
 
-    /** Leaves no allowance behind when a swap fails after its approval. */
-    private void revoke(String token, String spender) {
-        try {
-            if (erc20(token, "allowance", new Address(chain.wallet()), new Address(spender)).signum() > 0) {
-                chain.send(token, approve(spender, BigInteger.ZERO));
-                Progress.ok("revoke", "Leftover approval reset to 0");
+    private String routing() {
+        return policy.policy().routing();
+    }
+
+    /** Every pool for the whole amount, reported to the chat page as they come back. */
+    private Map<String, String> quoteRoutes(Solver solver, Token in, Token out, BigInteger amountIn) {
+        String symbolOut = props.symbol(out.address());
+        Progress.run("quote", "eth_call every pool on " + dexNames() + " for " + in.format(amountIn) + " "
+                + props.symbol(in.address()) + " → " + symbolOut);
+        solver.prefetch();
+        var routes = new LinkedHashMap<String, String>();
+        var venues = new LinkedHashMap<String, String>();
+        Route best = null;
+        for (Route r : dexes.routes()) {
+            BigInteger o = solver.out(r, amountIn);
+            if (o == null) continue;
+            routes.put(r.label(), out.format(o));
+            venues.put(r.label(), r.dex().name());
+            if (best == null || o.compareTo(solver.out(best, amountIn)) > 0) best = r;
+        }
+        if (best == null) Progress.fail("quote", "No pool takes the whole amount");
+        else Progress.ok("quote", "Best single pool " + best.label() + ": " + routes.get(best.label()) + " " + symbolOut,
+                Map.of("routes", routes, "venues", venues, "best", best.label(), "router", best.router(), "token", symbolOut));
+        return routes;
+    }
+
+    /** Runs the solvers the routing mode allows and reports every bid; empty when none can fill anything. */
+    private Optional<Plan> solve(Solver solver, Token in, Token out, BigInteger minOut) {
+        String symbolIn = props.symbol(in.address()), symbolOut = props.symbol(out.address());
+        Progress.run("solve", (minOut == null ? "Solvers bid for the whole amount" : "Solvers bid for the parts that pay the limit price")
+                + " (routing: " + routing() + ")");
+        List<Plan> bids = solver.bids(routing(), minOut);
+        Optional<Plan> win = Solver.winner(bids);
+        if (win.isEmpty()) {
+            Progress.fail("solve", minOut == null ? "No solver found a fill" : "No part of the trade pays the limit price");
+            return win;
+        }
+        Plan w = win.get();
+        var board = bids.stream().map(p -> Map.of("solver", p.solver(), "route", p.describe(), "in", in.format(p.amountIn()),
+                "out", out.format(p.amountOut()), "legs", p.legs().stream().map(l -> legInfo(l, 0, 0, in, out)).toList(),
+                "winner", p == w)).toList();
+        Progress.ok("solve", (bids.size() > 1 ? bids.size() + " bids; " : "") + w.solver() + " wins: " + w.describe() + " → "
+                        + out.format(w.amountOut()) + " " + symbolOut,
+                Map.of("routing", routing(), "token", symbolOut, "tokenIn", symbolIn, "bids", board, "winner", w.solver(),
+                        "partial", minOut != null));
+        return win;
+    }
+
+    private Map<String, Object> legInfo(Leg l, int i, int n, Token in, Token out) {
+        return Map.of("route", l.route().label(), "dex", l.route().dex().name(), "router", l.route().router(),
+                "fn", l.route().function(), "amount", in.format(l.amountIn()) + " " + props.symbol(in.address()),
+                "out", out.format(l.quotedOut()), "leg", i, "legs", n);
+    }
+
+    private static Map<String, Object> with(Map<String, Object> m, String k, Object v) {
+        var copy = new LinkedHashMap<>(m);
+        copy.put(k, v);
+        return copy;
+    }
+
+    private String dexNames() {
+        return String.join(", ", props.dexes().stream().map(WalletProperties.Dex::name).toList());
+    }
+
+    private String dexName(String router) {
+        return props.dexes().stream().filter(d -> d.router().equalsIgnoreCase(router)).map(WalletProperties.Dex::name)
+                .findFirst().orElse(router);
+    }
+
+    private IllegalArgumentException noRoute() {
+        return new IllegalArgumentException("no pool on " + dexNames() + " has liquidity for this pair and amount");
+    }
+
+    /** tokenOut per tokenIn at minOut, 6 significant digits. */
+    private static String price(Token in, Token out, BigInteger amountIn, BigInteger minOut) {
+        return out.toDecimal(minOut).divide(in.toDecimal(amountIn), new MathContext(6)).stripTrailingZeros().toPlainString();
+    }
+
+    private static BigInteger ceilDiv(BigInteger a, BigInteger b) {
+        BigInteger[] qr = a.divideAndRemainder(b);
+        return qr[1].signum() == 0 ? qr[0] : qr[0].add(BigInteger.ONE);
+    }
+
+    /** Leaves no allowance behind: a dropped or failed leg would otherwise leave its approval unspent. */
+    private void revoke(String token, List<String> spenders) {
+        for (String spender : spenders) {
+            try {
+                if (erc20(token, "allowance", new Address(chain.wallet()), new Address(spender)).signum() > 0) {
+                    chain.send(token, approve(spender, BigInteger.ZERO));
+                    Progress.ok("revoke", "Leftover approval for " + dexName(spender) + " reset to 0", Map.of("spender", spender));
+                }
+            } catch (Exception e) {
+                log.warn("could not revoke allowance of {} for {}: {}", token, spender, e.getMessage());
             }
-        } catch (Exception e) {
-            log.warn("could not revoke allowance of {} for {}: {}", token, spender, e.getMessage());
         }
     }
 
@@ -235,12 +389,12 @@ public class WalletService {
                 .map(Log::getData).map(Numeric::toBigInt).reduce(BigInteger.ZERO, BigInteger::add);
     }
 
-    private Trade record(SwapIntent i, String status, Quote quote, BigInteger realized, String txHash, String reasons) {
+    private Trade record(SwapIntent i, String status, Plan plan, BigInteger realized, String txHash, String reasons) {
         String in = Optional.ofNullable(props.symbol(i.tokenIn())).orElse(i.tokenIn());
         String out = Optional.ofNullable(props.symbol(i.tokenOut())).orElse(i.tokenOut());
         Token tIn = props.token(i.tokenIn()), tOut = props.token(i.tokenOut());
         Trade trade = store.insert(new Trade(null, Instant.now(), status, in, out, fmt(tIn, i.amountIn()),
-                quote == null ? null : quote.route(), quote == null ? null : fmt(tOut, quote.amountOut()),
+                plan == null ? null : plan.describe(), plan == null ? null : fmt(tOut, plan.amountOut()),
                 fmt(tOut, i.minAmountOut()), realized == null ? null : fmt(tOut, realized),
                 i.nonce().toString(), txHash, reasons));
         log.info("{} {} {} -> {} {}", status, trade.amountIn(), in, out, reasons);

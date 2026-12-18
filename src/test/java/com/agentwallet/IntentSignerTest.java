@@ -17,7 +17,7 @@ class IntentSignerTest {
     private final IntentSigner signer = new IntentSigner(56, Credentials.create(ANVIL0_KEY));
 
     private final SwapIntent intent = new SwapIntent(WBNB, USDT, ONE,
-            new BigInteger("430840551576628532259"), new BigInteger("1489236167051776783"), 1797599794L);
+            new BigInteger("430840551576628532259"), new BigInteger("1489236167051776783"), 1797599794L, false);
 
     @Test
     void signThenRecoverReturnsTheWallet() throws Exception {
@@ -27,20 +27,21 @@ class IntentSignerTest {
     /** Same typed data signed with `cast wallet sign --data`: an independent EIP-712 implementation. */
     @Test
     void signatureMatchesFoundry() {
-        assertThat(signer.sign(intent)).isEqualTo("0x0f3b0ed044ddfd77b020ab4bd714f4cf8b402d3a17e0498689a66ea7cde21e3c"
-                + "7364988cdf0ed8ff99430b2d47f03f7993e70b2c59b6b00f3d7152028add90cb1c");
+        assertThat(signer.sign(intent)).isEqualTo("0x1646b10022aaf12a01fd590f1603d381d8319293d54bbcef4372b69f83602eef"
+                + "5fcabd17fa6eaa1f2b15c9b4e0aad329678592e096bb9384b09877a7a0a0fab21b");
     }
 
     @Test
     void anyTamperedFieldRecoversADifferentAddress() throws Exception {
         String signature = signer.sign(intent);
         var tampered = List.of(
-                new SwapIntent(USDT, USDT, intent.amountIn(), intent.minAmountOut(), intent.nonce(), intent.deadline()),
-                new SwapIntent(WBNB, WBNB, intent.amountIn(), intent.minAmountOut(), intent.nonce(), intent.deadline()),
-                new SwapIntent(WBNB, USDT, ONE.add(ONE), intent.minAmountOut(), intent.nonce(), intent.deadline()),
-                new SwapIntent(WBNB, USDT, intent.amountIn(), BigInteger.ZERO, intent.nonce(), intent.deadline()),
-                new SwapIntent(WBNB, USDT, intent.amountIn(), intent.minAmountOut(), BigInteger.ONE, intent.deadline()),
-                new SwapIntent(WBNB, USDT, intent.amountIn(), intent.minAmountOut(), intent.nonce(), intent.deadline() + 1));
+                new SwapIntent(USDT, USDT, intent.amountIn(), intent.minAmountOut(), intent.nonce(), intent.deadline(), false),
+                new SwapIntent(WBNB, WBNB, intent.amountIn(), intent.minAmountOut(), intent.nonce(), intent.deadline(), false),
+                new SwapIntent(WBNB, USDT, ONE.add(ONE), intent.minAmountOut(), intent.nonce(), intent.deadline(), false),
+                new SwapIntent(WBNB, USDT, intent.amountIn(), BigInteger.ZERO, intent.nonce(), intent.deadline(), false),
+                new SwapIntent(WBNB, USDT, intent.amountIn(), intent.minAmountOut(), BigInteger.ONE, intent.deadline(), false),
+                new SwapIntent(WBNB, USDT, intent.amountIn(), intent.minAmountOut(), intent.nonce(), intent.deadline() + 1, false),
+                new SwapIntent(WBNB, USDT, intent.amountIn(), intent.minAmountOut(), intent.nonce(), intent.deadline(), true));
         for (SwapIntent t : tampered) {
             assertThat(signer.recover(t, signature)).as(t.toString()).isNotEqualTo(ANVIL0);
         }

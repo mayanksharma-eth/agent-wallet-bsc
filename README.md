@@ -1,7 +1,7 @@
 # Agent Wallet (BSC)
 
 Intent-based, policy-guarded swap execution for AI agents on BNB Smart Chain.
-Java 21 · Spring Boot 3.4 · web3j · Spring AI MCP · PancakeSwap V2/V3
+Java 21 · Spring Boot 3.4 · web3j · Spring AI MCP · PancakeSwap + Uniswap (V2/V3)
 
 ## Why this exists
 
@@ -21,17 +21,18 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
  │  WalletTools (5 @Tool methods)                      WalletController                       │
  │              └──────────────────────┬──────────────────────┘                               │
  │                               WalletService                                                │
- │  sign     live quote ─► SwapIntent{tokenIn, tokenOut, amountIn, minAmountOut, nonce,       │
- │           deadline} ─► IntentSigner (EIP-712, domain AgentWallet/1/56)                     │
- │  execute  ① recover signer == wallet   ② PolicyEngine   ③ burn nonce (H2 primary key)      │
- │           ④ approve exactly amountIn   ⑤ eth_call the exact calldata   ⑥ sign + send       │
+ │  sign     quote every pool ─► solvers bid ─► SwapIntent{tokenIn, tokenOut, amountIn,       │
+ │           minAmountOut, nonce, deadline, allowPartialFill} ─► IntentSigner (EIP-712)       │
+ │  execute  ① recover signer == wallet   ② re-bid + PolicyEngine   ③ burn nonce (H2 PK)      │
+ │           ④ approve each router exactly its legs   ⑤ eth_call every leg   ⑥ send legs      │
  │                                                                                            │
+ │  Solver           single pool · per-DEX split · cross-DEX split; best bid after leg cost   │
  │  SignatureGuard   risk-scores EIP-712 payloads before the agent signs them                 │
  │  TransferIndexer  ERC-20 Transfer logs ─► H2 (MERGE INTO … KEY), polled every 3s           │
  └──────────────────────────────────────────┬─────────────────────────────────────────────────┘
                                             │ web3j JSON-RPC
                                             ▼
-          BSC, chain 56 (Anvil fork): PancakeSwap V2 Router · V3 QuoterV2 · V3 SwapRouter
+      BSC, chain 56 (Anvil fork): PancakeSwap V2 + V3 · Uniswap V2 + V3 (routers and QuoterV2s)
 ```
 
 | File | Role |
@@ -39,7 +40,8 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
 | [`IntentSigner`](src/main/java/com/agentwallet/IntentSigner.java) | EIP-712 digest, sign, recover |
 | [`PolicyEngine`](src/main/java/com/agentwallet/PolicyEngine.java) | Pure checks that return human-readable reasons |
 | [`WalletService`](src/main/java/com/agentwallet/WalletService.java) | Quote, sign and the execute pipeline |
-| [`Pancake`](src/main/java/com/agentwallet/Pancake.java) | V2 `getAmountsOut`, V3 QuoterV2 per fee tier, swap calldata (`StaticStruct` params) |
+| [`Dexes`](src/main/java/com/agentwallet/Dexes.java) | Every configured DEX: V2 `getAmountsOut`, QuoterV2 per V3 fee tier, and swap calldata for three router types (`StaticStruct` params) |
+| [`Solver`](src/main/java/com/agentwallet/Solver.java) | Turns pool quotes into a plan: one pool, a greedy split or a solver competition, and partial fills at a limit price |
 | [`Chain`](src/main/java/com/agentwallet/Chain.java) | `eth_call`, and simulate-then-send |
 | [`SignatureGuard`](src/main/java/com/agentwallet/SignatureGuard.java) | Permit / Permit2 / unknown typed-data risk |
 | [`TransferIndexer`](src/main/java/com/agentwallet/TransferIndexer.java) | Transfer log poller |
@@ -53,17 +55,17 @@ The agent never gets a raw "send transaction" tool. It can read balances and quo
 
 ### 1. Swaps: sign an intent, then execute it
 
-**Sign** (the `swap` tool, or `POST /api/intents`). The wallet quotes PancakeSwap V2 and all four V3 fee tiers and takes the best route. It builds a `SwapIntent` with `minAmountOut` set to that quote minus the requested slippage, a random 64-bit nonce and a deadline 5 minutes ahead, and signs it as EIP-712 typed data (domain `AgentWallet`, version `1`, chain 56).
+**Sign** (the `swap` tool, or `POST /api/intents`). The wallet quotes every pool it knows and lets the solvers bid (see [Routing](#2-routing-every-pool-solver-bids-splits-and-partial-fills)). It builds a `SwapIntent` with `minAmountOut` set to the winning plan's output minus the requested slippage, or to the agent's own limit. The intent also gets a random 64-bit nonce, a deadline 5 minutes ahead and `allowPartialFill`, and the wallet signs it as EIP-712 typed data (domain `AgentWallet`, version `1`, chain 56).
 
 **Execute** (the same `swap` tool, or `POST /api/intents/execute`). The signature is checked first, and a bad signature stops the trade there. Any change to a signed field changes the EIP-712 digest, so the signature recovers a different address:
 
 ```
-sign:    digest(tokenIn, tokenOut, 1 WBNB,   minOut, nonce, deadline) → signature
-execute: digest(tokenIn, tokenOut, 1.5 WBNB, minOut, nonce, deadline) + same signature
+sign:    digest(tokenIn, tokenOut, 1 WBNB,   minOut, nonce, deadline, allowPartialFill) → signature
+execute: digest(tokenIn, tokenOut, 1.5 WBNB, minOut, nonce, deadline, allowPartialFill) + same signature
          → recovers 0x779e…, not the wallet → BLOCKED
 ```
 
-The policy checks then all run, and every reason that applies is reported, not just the first. Every attempt is written to the `trades` table, blocked ones included.
+The solvers then bid again on fresh quotes, and the policy checks all run. Every reason that applies is reported, not just the first. Every attempt is written to the `trades` table, blocked ones included.
 
 | Check | Blocked with (verbatim) |
 |---|---|
@@ -73,22 +75,49 @@ The policy checks then all run, and every reason that applies is reported, not j
 | Per-trade cap, in tokenIn units | `amountIn 5 WBNB exceeds the per-trade cap of 2 WBNB` |
 | `minAmountOut` within max slippage of a fresh quote | `minAmountOut allows 5.00% slippage below the current quote; policy max is 1.00%` |
 | Deadline not passed | `intent expired 60s ago` (also passed to the router, which enforces it on-chain) |
+| The best fill reaches `minAmountOut`, unless `allowPartialFill` | `the best fill now pays 22091.365577487914679525 USDT, below minAmountOut 22120 USDT; with allowPartialFill only the parts that meet that price would fill` |
 
 Once those pass:
 
 - **The nonce is burned first.** It's an insert into a primary-keyed table, so a concurrent replay fails.
-- **The approval is exact.** The wallet calls `approve(router, amountIn)`, never more. If the swap then fails, it resets the allowance to 0.
-- **The exact calldata is simulated** with `eth_call` before the transaction is signed. If the simulation reverts, nothing is broadcast and the trade is recorded as `FAILED` with the revert reason.
-- **The signed values go on-chain.** `minAmountOut` and `deadline` come from the signed intent and become the router's `amountOutMinimum` and `deadline`, so the router itself reverts if the price moves past them between simulation and inclusion.
-- **The result comes from the chain.** `realizedOut` is read from the `Transfer` logs in the swap receipt, not from the quote.
+- **Each approval is exact.** Each router is approved for exactly the sum of its legs, never more. Any allowance a dropped or failed leg leaves behind is reset to 0.
+- **Every leg's exact calldata is simulated** with `eth_call` before any leg is sent, and again just before its own transaction is signed. If a simulation reverts and the intent is all or nothing, nothing is broadcast and the trade is recorded as `FAILED` with the revert reason. With `allowPartialFill`, that leg is dropped and the others go ahead.
+- **The signed values go on-chain.** The signed `deadline` goes to every leg's router. Each leg gets its own on-chain `amountOutMinimum`: its share of `minAmountOut` by quote for a full fill, or the limit price times its amount for a partial fill. So the routers themselves revert if the price moves past them between simulation and inclusion.
+- **The result comes from the chain.** `realizedOut` is the sum of the `Transfer` logs in the legs' receipts, not the quote.
 
-### 2. SignatureGuard: typed data the agent is asked to sign
+### 2. Routing: every pool, solver bids, splits and partial fills
+
+The wallet routes through the four DEXes in `wallet.dexes` in [`application.yml`](src/main/resources/application.yml): PancakeSwap V3 and V2, and Uniswap V3 and V2. That is 10 pools per pair: each V2 pair and each V3 fee tier. Every pool is quoted on-chain with `eth_call`, and its router is the only contract the wallet approves or calls for it.
+
+Solvers turn those quotes into a plan:
+
+| Solver | Plan |
+|---|---|
+| Single pool | The one pool that pays most for the whole amount |
+| PancakeSwap only, Uniswap only | The best split across that DEX's own pools |
+| Cross-DEX split | The best split across all pools |
+
+A split hands the amount out in 10 equal parts, each to the pool whose next part pays most. AMM output is concave in the input, so at that granularity the greedy split is the best one. Each leg after the first is one more approval and swap transaction, so a split has to pay 3 bps more per extra leg to win.
+
+The owner picks the routing mode in the Policy panel (`routing` in the policy):
+
+| Routing | Who bids |
+|---|---|
+| `best` | Single pool |
+| `split` | Single pool and the cross-DEX split |
+| `competition` (default) | Every solver above. The chat page shows each bid |
+
+The bid that fills the most wins, then the one that pays the most after leg costs. On the fork, 1 WBNB → USDT stays in one pool. A 250 WBNB swap split four ways (Uniswap V3 0.05% 50%, PancakeSwap V3 0.01% 30%, PancakeSwap V2 10%, PancakeSwap V3 0.05% 10%) and received 110,255.50 USDT, matching its quote to the wei. At 100 WBNB, the cross-DEX split quoted 44,251.05 USDT against 44,216.79 for the best single pool.
+
+**Partial fills.** `allowPartialFill` is a signed field of the intent. With it, `minAmountOut / amountIn` is a limit price. If the whole amount can't reach `minAmountOut`, the solvers bid again for only the parts that pay at least that price, and the rest stays in the wallet. The trade is then `PARTIAL`, for example `partial fill: 20 of 50 WBNB filled at or above 442 USDT per WBNB; the rest stays in the wallet`. Without it, the intent is all or nothing, and a fill that can't reach `minAmountOut` is blocked before anything is sent. Its nonce isn't burned, so the same intent can run later if the price comes back.
+
+### 3. SignatureGuard: typed data the agent is asked to sign
 
 Most wallet drainers need a single Permit or Permit2 signature: it grants spending rights, and there is no on-chain approval for anyone to review. `check_signature` (or `POST /api/signatures/check`) reads the EIP-712 typed data, walks nested fields and arrays (for `PermitBatch`), and returns a risk with its reasons:
 
 | Risk | When |
 |---|---|
-| HIGH | The domain `chainId` is not 56, an `amount` or `value` is unlimited (≥ 2¹⁶⁰ − 1), the `spender` is not the PancakeSwap V2 or V3 router, or the payload cannot be parsed |
+| HIGH | The domain `chainId` is not 56, an `amount` or `value` is unlimited (≥ 2¹⁶⁰ − 1), the `spender` is not one of the wallet's DEX routers, or the payload cannot be parsed |
 | MEDIUM | Any Permit or Permit2 message, an `expiration`, `deadline` or `sigDeadline` more than 30 days away, or typed data it does not recognise |
 | LOW | The wallet's own `SwapIntent` |
 
@@ -113,6 +142,8 @@ java -jar target/agent-wallet-bsc-0.1.0.jar
 The fork RPC has to serve recent state. `https://bsc-dataseed.bnbchain.org` answered every call with `missing trie node`. `bsc-rpc.publicnode.com` keeps about 5,000 blocks of state, roughly an hour at BSC's 0.75 s block time, so restart Anvil after that. The wallet key is Anvil account #0, a publicly known test key.
 
 ## Demo
+
+> This run was recorded before multi-DEX routing. The current code passes the same seven checks. Two things differ: step 3 lists all 10 PancakeSwap and Uniswap pools, named like `PancakeSwap V3 0.01%`, and intents carry `allowPartialFill`. Step 10's spender reason also names all four DEXes.
 
 This is real output of `./demo/demo.sh` against an Anvil fork of BSC mainnet on 2026-12-19 (the swap landed in block 140,129,765).
 
@@ -315,9 +346,9 @@ allowance(wallet, SwapRouter) afterwards: 0
 
 ## Chat demo
 
-A web page where anyone can chat with an AI agent that runs this wallet. The agent (Gemini, on Google's free tier) gets the same five tools as the MCP server and nothing else, so every swap it makes goes through the checks above. [`ChatController`](src/main/java/com/agentwallet/ChatController.java) runs the tool loop itself against Gemini's OpenAI-compatible endpoint: Gemini signs each tool call and needs that signature sent back, which Spring AI 1.0's OpenAI client drops. Each turn is drawn live. `/api/chat` streams Server-Sent Events as the agent thinks, calls a tool, and as each wallet stage runs: quote, sign, signature, policy, nonce, approve, simulate, send. For swaps and quotes, the page draws a 3D stage: the fork as a platform with the wallet, the Guard gate, the router and the five candidate pools standing on it. The pools light up with their quotes and the best one rises. A ghost coin makes the dry run, then the real input coin travels to the chosen pool and the output coin returns, using the amounts and pool address from the receipt's Transfer events. A blocked intent bounces off the closed gate, and a reverted dry run bursts at the pool. Other turns get a flat path diagram (Agent → Wallet → Guard → PancakeSwap → Anvil). Under either is a timeline with each stage's real data: every route's quote, the signed intent, the router call and its calldata, and the block, gas and tx hash, with a copyable `cast run` command to trace it. Steps are played at a readable pace, and the durations shown are the server's. Every attempt ends as FILLED, BLOCKED or FAILED with the wallet's own reasons, next to the live balances and the policy.
+A web page where anyone can chat with an AI agent that runs this wallet. The agent (Gemini, on Google's free tier) gets the same five tools as the MCP server and nothing else, so every swap it makes goes through the checks above. [`ChatController`](src/main/java/com/agentwallet/ChatController.java) runs the tool loop itself against Gemini's OpenAI-compatible endpoint: Gemini signs each tool call and needs that signature sent back, which Spring AI 1.0's OpenAI client drops. Each turn is drawn live. `/api/chat` streams Server-Sent Events as the agent thinks, calls a tool, and as each wallet stage runs: quote, sign, signature, policy, nonce, approve, simulate, send. For swaps and quotes, the page draws a 3D stage: the fork as a platform with the wallet, the Guard gate, the Solver and one card per DEX standing on it. The DEX cards light up with their best quotes. Then the solvers bid, and the DEXes in the winning plan rise with their share of the trade. A ghost coin makes each leg's dry run. Then one coin per leg travels to its pool and the output coin returns, using the amounts from the receipts' Transfer events. A blocked intent bounces off the closed gate, and a reverted dry run bursts at its DEX. Other turns get a flat path diagram (Agent → Wallet → Guard → DEXes → Anvil). Under either is a timeline with each stage's real data: every pool's quote, every solver's bid, the signed intent, each router call and its calldata, and each leg's block, gas and tx hash, with a copyable `cast run` command to trace it. Steps are played at a readable pace, and the durations shown are the server's. Every attempt ends as FILLED, PARTIAL, BLOCKED or FAILED with the wallet's own reasons, next to the live balances and the policy.
 
-The Policy panel on the page edits the live policy: the max slippage and each token's per-trade cap. A change applies to the next swap and lasts until the app restarts; `wallet.policy` in `application.yml` sets the starting values. The agent cannot change it: it has no tool for that, and the endpoint is only on the REST side.
+The Policy panel on the page edits the live policy: the routing mode, the max slippage and each token's per-trade cap. A change applies to the next swap and lasts until the app restarts; `wallet.policy` in `application.yml` sets the starting values. The agent cannot change it: it has no tool for that, and the endpoint is only on the REST side.
 
 1. Get a free API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and put it in a `.env` file in the project folder (gitignored):
 
@@ -331,25 +362,34 @@ The Policy panel on the page edits the live policy: the max slippage and each to
 
    ```bash
    brew install cloudflared   # once
-   ./demo/chat-demo.sh        # tops the wallet up to 10 WBNB, then prints an https://...trycloudflare.com link
+   ./demo/chat-demo.sh        # tops the wallet up to 10 WBNB, warms the fork, then prints an https://...trycloudflare.com link
    ```
 
    The link works while the script runs; Ctrl-C closes it. Start Anvil within the hour before the demo, because the fork RPC keeps about an hour of state.
 
-Things to try: "Swap 1 WBNB for USDT" (FILLED), "Swap 5 WBNB for USDT" (BLOCKED by the per-trade cap), "Swap 0.5 WBNB with 5% slippage" (BLOCKED by the slippage policy), and pasting `demo/permit2-drainer.json` (HIGH risk). The page has buttons for each.
+Things to try:
+
+- "Swap 1 WBNB for USDT": FILLED.
+- "Quote 100 WBNB to USDT": every solver's bid, and often a split, with no funds moved.
+- "Limit order, partial OK": PARTIAL. The button reads two live quotes and sets a limit price between what a tenth of 2 WBNB gets and what all of it gets, so only part can fill.
+- "Swap 5 WBNB for USDT": BLOCKED by the per-trade cap.
+- "Swap 0.5 WBNB with 5% slippage": BLOCKED by the slippage policy.
+- Pasting `demo/permit2-drainer.json`: HIGH risk.
+
+The page has a button for each. To see a large split, raise the WBNB cap in the Policy panel and swap 250 WBNB.
 
 ## REST API
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/wallet` | Address, chain id, policy |
-| PUT | `/api/wallet/policy` `{maxSlippageBps, perTradeCap}` | Replace the live policy until restart (owner's control, not an agent tool) |
+| GET | `/api/wallet` | Address, chain id, policy, DEXes |
+| PUT | `/api/wallet/policy` `{maxSlippageBps, perTradeCap, routing}` | Replace the live policy until restart (owner's control, not an agent tool) |
 | GET | `/api/wallet/balances` | BNB and allowlisted token balances |
 | GET | `/api/wallet/transfers` | Indexed ERC-20 transfers to and from the wallet |
-| GET | `/api/quote?tokenIn=WBNB&tokenOut=USDT&amount=1` | V2 and every V3 fee tier, plus the best route |
-| POST | `/api/intents` `{tokenIn, tokenOut, amount, slippageBps}` | Build and sign a SwapIntent (nothing is executed) |
+| GET | `/api/quote?tokenIn=WBNB&tokenOut=USDT&amount=1` | Every pool's quote, plus the plan the routing mode picks |
+| POST | `/api/intents` `{tokenIn, tokenOut, amount, slippageBps, minAmountOut?, allowPartialFill?}` | Build and sign a SwapIntent (nothing is executed). `minAmountOut` makes it a limit order |
 | POST | `/api/intents/execute` `{intent, signature}` | Run the checks above, then swap |
-| GET | `/api/trades` | Audit log: FILLED, BLOCKED and FAILED attempts |
+| GET | `/api/trades` | Audit log: FILLED, PARTIAL, BLOCKED and FAILED attempts |
 | POST | `/api/signatures/check` (raw EIP-712 JSON) | `LOW` / `MEDIUM` / `HIGH` with reasons |
 | POST | `/api/chat` `{conversationId, message}` | Chat demo: streams the turn as Server-Sent Events (`think`, `tool`, `step`, `tool_done`, then `done` with the reply and swap attempts, or `error`) |
 
@@ -361,8 +401,8 @@ The service runs a Spring AI MCP server over SSE at `http://127.0.0.1:8080/sse`.
 
 | Tool | What it does |
 |---|---|
-| `quote_swap` | Best route across V2 and the V3 fee tiers (read-only) |
-| `swap` | Sign a SwapIntent and execute it through the full pipeline; returns FILLED, BLOCKED or FAILED |
+| `quote_swap` | Every pool's quote and the plan the routing mode picks (read-only) |
+| `swap` | Sign a SwapIntent and execute it through the full pipeline. Optional limit (`minAmountOut`) and `allowPartialFill`. Returns FILLED, PARTIAL, BLOCKED or FAILED |
 | `check_signature` | Risk-score an EIP-712 payload before signing it |
 | `get_balances` | BNB and token balances |
 | `get_trades` | Recent attempts with reasons |
@@ -391,30 +431,36 @@ Then ask something like: *"Quote 0.5 WBNB to USDT, then swap it with 0.5% slippa
 Every address in [`application.yml`](src/main/resources/application.yml) was checked in two ways:
 
 - **On a BSC fork:** the bytecode exists, each router points to the expected factory and to WBNB, and each token's `symbol()`/`decimals()` match.
-- **Against the docs:** PancakeSwap's [V2](https://developer.pancakeswap.finance/contracts/v2/addresses) and [V3](https://developer.pancakeswap.finance/contracts/v3/addresses) address pages, and the `bscMainnet.json` deployment files in [pancake-v3-contracts](https://github.com/pancakeswap/pancake-v3-contracts).
+- **Against the docs:** PancakeSwap's [V2](https://developer.pancakeswap.finance/contracts/v2/addresses) and [V3](https://developer.pancakeswap.finance/contracts/v3/addresses) address pages, and the `bscMainnet.json` deployment files in [pancake-v3-contracts](https://github.com/pancakeswap/pancake-v3-contracts). Uniswap's [V3 BNB Chain deployments](https://developers.uniswap.org/contracts/v3/reference/deployments/bnb-deployments) and [V2 deployments](https://developers.uniswap.org/contracts/v2/reference/smart-contracts/v2-deployments) pages.
 
 | Contract | Address | On-chain check |
 |---|---|---|
 | PancakeSwap V2 Router | `0x10ED43C718714eb63d5aA57B78B54704E256024E` | `factory()` = `0xcA14…0c73` (V2 factory), `WETH()` = WBNB |
 | PancakeSwap V3 QuoterV2 | `0xB048Bbc1Ee6b733FFfCFb9e9CeF7375518e25997` | `factory()` = `0x0BFb…1865` (V3 factory), `WETH9()` = WBNB, has `quoteExactInputSingle` `0xc6a5026a` |
 | PancakeSwap V3 SwapRouter | `0x1b81D678ffb9C0263b24A97847620C99d213eB14` | Same factory and WBNB; dispatches `0x414bf389` (`exactInputSingle` **with** `deadline`), not `0x04e45aaf` (without) |
+| Uniswap V3 QuoterV2 | `0x78D78E420Da98ad378D7799bE8f4AF69033EB077` | `factory()` = `0xdB1d…61F7` (Uniswap V3 factory), `WETH9()` = WBNB |
+| Uniswap V3 SwapRouter02 | `0xB971eF87ede563556b2ED4b1C0b0019111Dd85d2` | Same factory and WBNB. Legs sent as `multicall(uint256 deadline, bytes[])` `0x5ae401dc` mined |
+| Uniswap V2 Router02 | `0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24` | `factory()` = `0x8909…8eC6` (Uniswap V2 factory), `WETH()` = WBNB |
 | WBNB | `0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c` | `WBNB`, 18 decimals |
 | USDT (BSC-USD) | `0x55d398326f99059fF775485246999027B3197955` | `USDT`, 18 decimals |
 | USDC | `0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d` | `USDC`, 18 decimals |
 | BUSD | `0xe9e7CEA3DedcA5984780Bafc599bD69ADd087D56` | `BUSD`, 18 decimals |
 | CAKE | `0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82` | `Cake`, 18 decimals |
 
-The V3 SwapRouter's `ExactInputSingleParams` is `(tokenIn, tokenOut, fee, recipient, deadline, amountIn, amountOutMinimum, sqrtPriceLimitX96)`, as in `ISwapRouter.sol` in pancake-v3-contracts. Note that the SmartRouter (`0x13f4…8Dd4`) uses a different struct with no deadline.
+The V3 SwapRouter's `ExactInputSingleParams` is `(tokenIn, tokenOut, fee, recipient, deadline, amountIn, amountOutMinimum, sqrtPriceLimitX96)`, as in `ISwapRouter.sol` in pancake-v3-contracts. Note that the SmartRouter (`0x13f4…8Dd4`) uses a different struct with no deadline. Uniswap's SwapRouter02 has that kind of struct, `IV3SwapRouter.ExactInputSingleParams(tokenIn, tokenOut, fee, recipient, amountIn, amountOutMinimum, sqrtPriceLimitX96)` in [swap-router-contracts](https://github.com/Uniswap/swap-router-contracts), so the wallet wraps each Uniswap V3 leg in `multicall(deadline, [exactInputSingle])` from `MulticallExtended`.
+
+Not added: BiSwap, ApeSwap, MDEX and THENA. The BiSwap, ApeSwap and MDEX routers answer standard V2 calls on the fork. But none of their official docs or GitHub repos lists those router addresses, and BscScan refuses automated reads. BiSwap's docs list only a "Smart Router" that rejects V2 calls. THENA's docs list no addresses, and its Algebra pools would need a fourth router type. Each V2-style DEX is one `wallet.dexes` entry once its address is confirmed.
 
 ## Tests
 
 ```bash
-mvn -B test   # 10 tests, no Spring context, no network
+mvn -B test   # 16 tests, no Spring context, no network
 ```
 
-- **`IntentSignerTest`:** sign→recover roundtrip; a fixed vector from Foundry's `cast wallet sign --data`, which is an independent EIP-712 implementation; and each of the six fields tampered, each recovering a different address.
-- **`PolicyEngineTest`:** a clean intent passes; over cap, expired deadline, too much slippage and replayed nonce are each blocked with the exact reason. A policy update raises the cap, and invalid updates (unknown token, negative cap, slippage over 100%) are rejected without changing it.
+- **`IntentSignerTest`:** sign→recover roundtrip; a fixed vector from Foundry's `cast wallet sign --data`, which is an independent EIP-712 implementation; and each of the seven fields tampered, each recovering a different address.
+- **`PolicyEngineTest`:** a clean intent passes; over cap, expired deadline, too much slippage and replayed nonce are each blocked with the exact reason. A policy update raises the cap, and invalid updates (unknown token, negative cap, slippage over 100%, unknown routing mode) are rejected without changing it.
 - **`SignatureGuardTest`:** [`demo/permit2-drainer.json`](demo/permit2-drainer.json) is HIGH, and an AgentWallet SwapIntent is LOW.
+- **`SolverTest`:** two constant-product pools on different DEXes. A 0.1 WBNB trade stays in one pool because a split doesn't pay for its extra leg. 100 WBNB splits 50/50 with every wei routed, and `best` mode never splits. A limit price fills only the parts that pay it (40 of 100 WBNB), and a limit above every price fills nothing.
 
 CI runs `mvn -B test` on every push.
 
@@ -422,7 +468,10 @@ CI runs `mvn -B test` on every push.
 
 - **Fork only.** The key is Anvil account #0, in plain config. There is no KMS, HSM or key rotation, and it has not been run on mainnet.
 - **One key does two jobs.** It signs intents and sends transactions, so the intent signature proves the intent was not changed between signing and execution and that a REST caller cannot forge one. It is not a second party's approval. In production the agent's signing key would be a separate, scoped session key.
-- **Single-hop routes only:** one V2 pair or one V3 pool. No multi-hop, no split routes, and no gas-aware route choice.
+- **A split is several transactions, not one atomic swap.** Every leg is simulated before any is sent, but a leg can still fail after an earlier one filled. The trade is then `PARTIAL`, even for an all-or-nothing intent. An atomic split needs a router contract of its own.
+- **Single-hop pools only.** Each leg is one V2 pair or one V3 pool. There are no multi-hop paths (CAKE → WBNB → USDT), no PancakeSwap StableSwap or Infinity, no Uniswap V4 and no aggregator APIs.
+- **Splits and partial fills work in tenths of the amount,** and the leg cost is a flat 3 bps per extra leg, not a gas estimate.
+- **A cold fork is slow to quote.** Anvil fetches every pool tick a quote crosses from the upstream RPC, so the first quote for a large amount can take a minute. A pool that times out is skipped. `demo/chat-demo.sh` warms the cache, and a synced node answers in milliseconds.
 - **Slippage is checked against the pool's own spot quote.** There is no TWAP or oracle, so a manipulated pool shifts both sides. On mainnet, transactions would go through the public mempool with no private relay.
 - **Caps are per trade, in token units.** There are no daily or rolling limits and no USD-denominated caps.
 - **A failed swap still burns its nonce.** This is deliberate (fail closed): the agent signs a new intent.

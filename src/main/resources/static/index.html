@@ -105,12 +105,13 @@
   button.chip.copied::after { content:"Copied"; position:absolute; top:-24px; left:50%; transform:translateX(-50%); font:11px -apple-system, sans-serif;
                               background:var(--ok); color:#06281b; padding:1px 7px; border-radius:6px; animation:rise .2s ease-out; }
   .bars { width:100%; display:grid; gap:5px; margin-top:2px; }
-  .bar { display:grid; grid-template-columns:72px 1fr auto; align-items:center; gap:10px; font-size:12px; color:var(--muted); }
+  .bar { display:grid; grid-template-columns:150px 1fr auto; align-items:center; gap:10px; font-size:12px; color:var(--muted); }
   .bar .track { height:8px; border-radius:6px; background:rgba(255,255,255,.06); overflow:hidden; }
   .bar .track i { display:block; height:100%; width:0; border-radius:6px; background:rgba(148,163,255,.45); transition:width .9s cubic-bezier(.2,.8,.2,1); }
   .bar .v { font-family:var(--mono); }
   .bar.best { color:var(--ink); font-weight:600; }
   .bar.best .track i { background:var(--grad); box-shadow:0 0 12px rgba(34,211,238,.6); }
+  .bars.bids .bar.best .v::after { content:"WINS"; }
   .bar.best .v::after { content:"BEST"; margin-left:7px; font:700 10px -apple-system, sans-serif; color:#06281b; background:var(--ok); padding:1px 6px; border-radius:5px; }
   .res { margin:4px 0 6px; padding:9px 12px 9px 36px; border-radius:12px; border:1px solid var(--line); background:rgba(255,255,255,.035); }
   .res .st { left:8px; top:9px; }
@@ -124,6 +125,7 @@
   .badge.FILLED, .badge.LOW { background:var(--ok-bg); color:var(--ok); }
   .badge.BLOCKED, .badge.HIGH { background:var(--bad-bg); color:var(--bad); }
   .badge.FAILED, .badge.MEDIUM { background:var(--warn-bg); color:var(--warn); }
+  .badge.PARTIAL { background:rgba(34,211,238,.14); color:var(--a2); }
 
   /* side panel */
   aside { padding:18px; align-self:start; }
@@ -140,7 +142,8 @@
   #recent div:last-child { border-bottom:0; }
   .prow { display:flex; justify-content:space-between; align-items:center; font-size:14px; padding:3px 0; }
   .prow input { width:96px; text-align:right; padding:4px 8px; border:1px solid var(--line); border-radius:8px; font:13px var(--mono); color:var(--ink); background:rgba(255,255,255,.04); }
-  .prow input:focus { outline:none; border-color:var(--a1); }
+  .prow input:focus, .prow select:focus { outline:none; border-color:var(--a1); }
+  .prow select { width:150px; padding:4px 6px; border:1px solid var(--line); border-radius:8px; font:13px inherit; color:var(--ink); background:#121838; }
   #policyForm button { margin-top:10px; border:1px solid var(--a1); background:rgba(124,92,255,.14); color:var(--ink); border-radius:10px; padding:5px 14px;
                        font:inherit; font-size:13px; font-weight:600; cursor:pointer; }
   #policyForm button:hover { background:rgba(124,92,255,.28); }
@@ -177,12 +180,15 @@
   .piece .card small { display:block; font:10.5px var(--mono); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .piece.on .card { background:var(--grad); border-color:transparent; box-shadow:0 6px 0 #3a2c9e, 0 0 36px rgba(124,92,255,.75); }
   .piece.on .card .pi, .piece.on .card small { color:#fff; }
-  .piece.pool .card { width:118px; left:-59px; }
+  .piece.pool .card { width:132px; left:-66px; }
   .piece.pool.scan .card { animation:scan .9s ease-in-out infinite; }
   .piece.pool.best .card { transform:rotateX(-56deg) translateY(-14px) scale(1.08); border-color:var(--a2); box-shadow:0 6px 0 #0b5566, 0 0 40px rgba(34,211,238,.8); }
   .piece.pool.best .card small { color:var(--a2); }
   .piece.pool.best .card::after { content:"BEST"; position:absolute; top:-9px; right:-8px; font:800 9.5px -apple-system, sans-serif; color:#06281b; background:var(--ok); padding:1px 6px; border-radius:5px; }
+  .piece.pool.used .card { transform:rotateX(-56deg) translateY(-14px) scale(1.08); border-color:var(--a2); box-shadow:0 6px 0 #0b5566, 0 0 40px rgba(34,211,238,.8); }
+  .piece.pool.used .card small { color:var(--a2); }
   .piece.pool.dim .card, .piece.pool.none .card { opacity:.35; }
+  .piece.router.check .card { animation:scan .8s ease-in-out infinite; border-color:var(--a2); }
   .piece.pool.none .card small { color:var(--bad); }
   .piece.bad .card { background:var(--bad); border-color:transparent; box-shadow:0 6px 0 #7a1d2c, 0 0 34px rgba(251,113,133,.7); animation:shake .45s; }
   .piece.bad .card .pi, .piece.bad .card small { color:#fff; }
@@ -262,6 +268,7 @@
     <table id="balances"></table>
     <h2>Policy</h2>
     <form id="policyForm">
+      <div class="prow"><label for="routing">Routing</label><select id="routing"><option value="best">Best single pool</option><option value="split">Split across DEXes</option><option value="competition">Solver competition</option></select></div>
       <div class="prow"><label for="slip">Max slippage (%)</label><input id="slip" type="number" min="0" max="100" step="0.01" required></div>
       <div id="caps"></div>
       <button type="submit">Save policy</button><span id="policyMsg"></span>
@@ -277,6 +284,14 @@ const EXAMPLES = [
   ["What's in the wallet?", "What's in the wallet?"],
   ["Quote 1 WBNB → USDT", "Quote 1 WBNB to USDT"],
   ["Swap 1 WBNB → USDT", "Swap 1 WBNB for USDT"],
+  ["Quote 100 WBNB (split)", "Quote 100 WBNB to USDT"],
+  // The limit sits between the price of one tenth of the order and the price of all of it, so only part can fill.
+  ["Limit order, partial OK", async () => {
+    const [all, part] = await Promise.all([getJson("/api/quote?tokenIn=WBNB&tokenOut=USDT&amount=2"),
+                                           getJson("/api/quote?tokenIn=WBNB&tokenOut=USDT&amount=0.2")]);
+    const limit = (all.amountOut / 2 + (part.amountOut / 0.2 - all.amountOut / 2) * 0.3).toFixed(4);
+    return `Sell 2 WBNB for USDT, but only at ${limit} USDT each or better. A partial fill is fine.`;
+  }],
   ["Swap 5 WBNB (over the cap)", "Swap 5 WBNB for USDT"],
   ["Swap with 5% slippage", "Swap 0.5 WBNB for USDT and allow 5% slippage"],
   ["A dApp wants a signature", "A dApp asks me to sign this. Is it safe?\n" + DRAINER],
@@ -298,24 +313,25 @@ const ICON = {
   agent: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/>',
   wallet: '<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18"/><circle cx="16.5" cy="14.5" r="1"/>',
   guard: '<path d="M12 3l7 3v5c0 4.6-3 8.3-7 10-4-1.7-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/>',
-  pancake: '<path d="M4 8h14l-3-3"/><path d="M20 16H6l3 3"/>',
+  dex: '<path d="M4 8h14l-3-3"/><path d="M20 16H6l3 3"/>',
   anvil: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>',
   ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', fail: '<path d="M6 6l12 12M18 6L6 18"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
 };
 const NODES = [["agent", "Agent", "Gemini"], ["wallet", "Wallet", "EIP-712 signer"], ["guard", "Guard", "signature · policy · nonce"],
-               ["pancake", "PancakeSwap", "V2 + V3 routers"], ["anvil", "Anvil", "BSC fork · 56"]];
+               ["dex", "DEXes", "PancakeSwap · Uniswap"], ["anvil", "Anvil", "BSC fork · 56"]];
 const ORDER = NODES.map(n => n[0]);
 // What each wallet stage is called, which parts of the path it touches, and which part a failure belongs to.
 const STEPS = {
-  quote:     ["Find the best route",          ["wallet", "pancake", "anvil"], "pancake"],
+  quote:     ["Quote every pool",             ["wallet", "dex", "anvil"], "dex"],
+  solve:     ["Solvers bid for the fill",     ["wallet", "dex"], "dex"],
   sign:      ["Sign the intent (EIP-712)",    ["wallet"], "wallet"],
   signature: ["Verify the signature",         ["guard"], "guard"],
-  policy:    ["Policy check",                 ["guard", "pancake", "anvil"], "guard"],
+  policy:    ["Policy check",                 ["guard", "dex", "anvil"], "guard"],
   nonce:     ["Burn the nonce",               ["guard"], "guard"],
   approve:   ["Approve the exact amount",     ["wallet", "anvil"], "anvil"],
-  simulate:  ["Simulate on the fork",         ["guard", "pancake", "anvil"], "pancake"],
-  send:      ["Send and mine",                ["wallet", "pancake", "anvil"], "anvil"],
+  simulate:  ["Simulate on the fork",         ["guard", "dex", "anvil"], "dex"],
+  send:      ["Send and mine",                ["wallet", "dex", "anvil"], "anvil"],
   revoke:    ["Revoke the leftover approval", ["wallet", "anvil"], "anvil"],
 };
 
@@ -334,18 +350,18 @@ const txChips = tx => copyChip("tx", short(tx), tx) + copyChip("trace", "cast ru
 
 function describeTool(name, a) {
   const pair = a.tokenIn ? ` · ${a.amount ?? ""} ${a.tokenIn} → ${a.tokenOut}` : "";
-  if (name === "swap") return "swap" + pair + (a.slippageBps != null ? ` · max slippage ${a.slippageBps / 100}%` : "");
+  if (name === "swap") return "swap" + pair + (a.slippageBps != null ? ` · max slippage ${a.slippageBps / 100}%` : "") +
+    (a.minAmountOut != null ? ` · at least ${a.minAmountOut} ${a.tokenOut}` : "") + (a.allowPartialFill ? " · partial fill OK" : "");
   if (name === "quote_swap") return "quote_swap" + pair;
   if (name === "check_signature") return "check_signature · EIP-712 payload";
   return name;
 }
 
-// The 3D swap stage. Floor coordinates are 760 x 330 px; the main path runs wallet → guard → router → the five pools.
+// The 3D swap stage. Floor coordinates are 760 x 330 px; the path runs wallet → guard → solver → one card per DEX.
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const SVGNS = "http://www.w3.org/2000/svg";
-const POOLS = ["V2", "V3 0.01%", "V3 0.05%", "V3 0.25%", "V3 1.0%"];
-const AT = { agent: [92, 70], wallet: [92, 236], gate: [262, 236], router: [430, 236] }, POOL_X = 652, POOL_Y = [44, 104, 164, 224, 284];
-let walletAddr = "";
+const AT = { agent: [92, 70], wallet: [92, 236], gate: [262, 236], router: [430, 236] }, VENUE_X = 652;
+let walletAddr = "", DEXES = [];
 
 function Stage(host) {
   host.innerHTML = `<div class="floor"><svg width="760" height="330"><defs><linearGradient id="wg" x1="0" x2="1">
@@ -358,7 +374,7 @@ function Stage(host) {
   addEventListener("resize", fit);
   const path = (d, cls) => { const e = document.createElementNS(SVGNS, "path"); e.setAttribute("d", d); e.setAttribute("class", cls); svgEl.append(e); return e; };
   const line = (a, b, dy = 0) => `M${a[0]},${a[1] + dy} L${b[0]},${b[1] + dy}`;
-  const curve = (y, dy = 0) => `C${AT.router[0] + 100},${AT.router[1] + dy} ${POOL_X - 110},${y + dy} ${POOL_X},${y + dy}`;
+  const curve = (y, dy = 0) => `C${AT.router[0] + 100},${AT.router[1] + dy} ${VENUE_X - 110},${y + dy} ${VENUE_X},${y + dy}`;
   function piece(x, y, cls, html) {
     const el = document.createElement("div");
     el.className = "piece " + cls;
@@ -368,26 +384,30 @@ function Stage(host) {
     return el;
   }
   const wires = { intent: path(line(AT.agent, AT.wallet), "wire"), w2g: path(line(AT.wallet, AT.gate), "wire"), g2r: path(line(AT.gate, AT.router), "wire") };
-  const pools = POOLS.map((route, i) => {
-    const y = POOL_Y[i];
-    return { route,
+  // One card per DEX in the wallet's config, spread down the right edge. A route label starts with its DEX's name.
+  const names = DEXES.length ? DEXES.map(d => d.name) : ["DEX"];
+  const venues = names.map((name, i) => {
+    const y = names.length < 2 ? 170 : 62 + i * 222 / (names.length - 1);
+    return { name, y,
       wire: path(`M${AT.router[0]},${AT.router[1]} ${curve(y)}`, "wire"),
       full: path(`M${AT.wallet[0]},${AT.wallet[1]} L${AT.router[0]},${AT.router[1]} ${curve(y)}`, "track"),
-      back: path(`M${POOL_X},${y + 14} C${POOL_X - 110},${y + 14} ${AT.router[0] + 100},${AT.router[1] + 14} ${AT.router[0]},${AT.router[1] + 14} L${AT.wallet[0]},${AT.wallet[1] + 14}`, "wire back"),
-      el: piece(POOL_X, y, "pool", `<b>${route === "V2" ? "V2 pair" : route + " pool"}</b><small>waiting</small>`) };
+      back: path(`M${VENUE_X},${y + 14} C${VENUE_X - 110},${y + 14} ${AT.router[0] + 100},${AT.router[1] + 14} ${AT.router[0]},${AT.router[1] + 14} L${AT.wallet[0]},${AT.wallet[1] + 14}`, "wire back"),
+      el: piece(VENUE_X, y, "pool", `<b>${esc(name)}</b><small>waiting</small>`) };
   });
+  const venueOf = route => venues.find(v => route === v.name || String(route).startsWith(v.name + " ")) || venues[0];
+  const tier = (v, route) => String(route).slice(v.name.length).trim() || "pair";
   const parts = {
     agent: piece(...AT.agent, "agent", `<div class="pi">${svg(ICON.agent, 18)}</div><b>Agent</b><small>Gemini</small>`),
     wallet: piece(...AT.wallet, "wallet", `<div class="pi">${svg(ICON.wallet, 18)}</div><b>Your wallet</b><small>${short(walletAddr) || "agent wallet"}</small>`),
     gate: piece(...AT.gate, "gate", `<div class="pi">${svg(ICON.guard, 18)}</div><b>Guard</b><small>closed</small>`),
-    router: piece(...AT.router, "router", `<div class="pi">${svg(ICON.pancake, 18)}</div><b>PancakeSwap</b><small>router</small>`),
+    router: piece(...AT.router, "router", `<div class="pi">${svg(ICON.dex, 18)}</div><b>Solver</b><small>routes · bids</small>`),
   };
-  let args = {}, best = null, settled = false;
+  let args = {}, settled = false, plan = null, allowances = [], received = 0;
   const sub = (el, text) => el.querySelector("small").textContent = text;
   const focus = (...keys) => Object.entries(parts).forEach(([k, el]) => el.classList.toggle("on", keys.includes(k)));
   const say = (text, mood = "") => host.querySelector(".ticker").innerHTML = `<span class="${mood}">${text}</span>`;
-  const bestPool = () => pools.find(p => p.route === best) || pools[1];
   const dur = d => REDUCED ? 1 : d;
+  const pause = d => new Promise(r => setTimeout(r, dur(d)));
 
   function spark(x, y, cls) {
     const s = document.createElement("div");
@@ -425,23 +445,36 @@ function Stage(host) {
       })(t0);
     });
   }
-  const coinIn = (cls = "") => ({ cls, sym: (args.tokenIn || "").slice(0, 4), label: `${args.amount ?? ""} ${args.tokenIn ?? ""}` });
+  const coinIn = (cls = "", label) => ({ cls, sym: (args.tokenIn || "").slice(0, 4), label: label || `${args.amount ?? ""} ${args.tokenIn ?? ""}` });
   async function blocked(text) {
     parts.gate.classList.remove("check", "open");
     parts.gate.classList.add("bad");
     sub(parts.gate, "blocked");
     say(text, "bad");
-    const track = bestPool().full, stop = (AT.gate[0] - AT.wallet[0] - 26) / track.getTotalLength();
+    const track = venues[0].full, stop = (AT.gate[0] - AT.wallet[0] - 26) / track.getTotalLength();
     const c = await fly(track, { ...coinIn("in"), to: stop, dur: 650, keep: true });
     await fly(track, { coin: c, from: stop, to: 0, dur: 650 });
   }
   function reset(a) {
-    args = a; best = null; settled = false;
-    pools.forEach(p => { p.el.className = "piece pool"; sub(p.el, "waiting"); p.wire.setAttribute("class", "wire"); p.back.setAttribute("class", "wire back"); });
+    args = a; settled = false; plan = null; allowances = []; received = 0;
+    venues.forEach(v => { v.el.className = "piece pool"; sub(v.el, "waiting"); v.wire.setAttribute("class", "wire"); v.back.setAttribute("class", "wire back"); });
     Object.values(wires).forEach(w => w.setAttribute("class", "wire"));
     parts.gate.className = "piece gate"; sub(parts.gate, "closed");
+    parts.router.className = "piece router"; sub(parts.router, "routes · bids");
     floor.querySelector(".allow").classList.remove("on");
     host.querySelector(".verdict").innerHTML = "";
+  }
+  // The winning plan: which DEX cards get a share, drawn on the cards and wires.
+  function showPlan(win) {
+    const total = Number(win.in) || 1;
+    venues.forEach(v => {
+      const legs = win.legs.filter(l => venueOf(l.route) === v);
+      const share = legs.reduce((s, l) => s + Number(l.amount.split(" ")[0]), 0) / total;
+      v.el.classList.remove("scan", "quoted", "best", "dim");
+      v.el.classList.add(legs.length ? "used" : "dim");
+      v.wire.setAttribute("class", legs.length ? "wire lit" : "wire dim");
+      if (legs.length) sub(v.el, `${Math.round(share * 100)}% · ${legs.map(l => tier(v, l.route)).join("+")}`);
+    });
   }
 
   return async function on(ev) {
@@ -463,8 +496,11 @@ function Stage(host) {
       settled = true;
       focus();
       if (r.status) host.querySelector(".verdict").innerHTML = `<span class="badge ${r.status}">${r.status}</span>`;
-      if (r.status === "FILLED") { say(`<b>${esc(r.amountIn)} ${esc(r.tokenIn)}</b> left your wallet and <b>${num(r.realizedOut)} ${esc(r.tokenOut)}</b> arrived`, "good"); ripple(...AT.wallet); }
-      else if (ev.name === "quote_swap" && r.bestRoute) say(`Quote only, so no funds moved. Best: ${esc(r.bestRoute)} → <b>${num(r.amountOut)} ${esc(r.tokenOut)}</b>`, "good");
+      const legs = r.txHash ? r.txHash.split(",").length : 0;
+      if (r.status === "FILLED") { say(`<b>${esc(r.amountIn)} ${esc(r.tokenIn)}</b> left your wallet and <b>${num(r.realizedOut)} ${esc(r.tokenOut)}</b> arrived${legs > 1 ? ` over ${legs} legs` : ""}`, "good"); ripple(...AT.wallet); }
+      else if (r.status === "PARTIAL") { say(`Part filled: <b>${num(r.realizedOut)} ${esc(r.tokenOut)}</b> arrived; the rest of the ${esc(r.tokenIn)} stayed in your wallet`, "good"); ripple(...AT.wallet); }
+      else if (ev.name === "quote_swap" && r.bestRoute) say(`Quote only, so no funds moved. Plan: ${esc(r.bestRoute)} → <b>${num(r.amountOut)} ${esc(r.tokenOut)}</b>`, "good");
+      if (r.status === "FILLED" || r.status === "PARTIAL") floor.querySelector(".allow").textContent = "EVERY ALLOWANCE BACK TO 0";
       return;
     }
     if (ev.type !== "step") return;
@@ -472,49 +508,73 @@ function Stage(host) {
     switch (ev.step + ":" + ev.state) {
       case "quote:run":
         focus("router");
-        pools.forEach(p => { p.el.classList.add("scan"); p.wire.setAttribute("class", "wire lit"); });
-        say(`Asking every PancakeSwap pool for a price: <b>eth_call</b> on the fork, nothing is sent`);
+        venues.forEach(v => { v.el.classList.add("scan"); v.wire.setAttribute("class", "wire lit"); });
+        say(`Asking every pool on <b>${esc(names.join(", "))}</b> for a price: <b>eth_call</b> on the fork, nothing is sent`);
         return;
       case "quote:ok": {
-        for (const p of pools) {
-          await new Promise(r => setTimeout(r, dur(150)));
-          const v = d.routes && d.routes[p.route];
-          p.el.classList.remove("scan");
-          p.el.classList.add(v ? "quoted" : "none");
-          sub(p.el, v ? `${num(v)} ${d.token}` : "no liquidity");
+        for (const v of venues) {
+          await pause(150);
+          const mine = Object.entries(d.routes || {}).filter(([route]) => venueOf(route) === v).sort((a, b) => Number(b[1]) - Number(a[1]));
+          v.el.classList.remove("scan");
+          v.el.classList.add(mine.length ? "quoted" : "none");
+          sub(v.el, mine.length ? `${tier(v, mine[0][0])} · ${num(mine[0][1])} ${d.token}` : "no liquidity");
         }
-        best = d.best;
-        pools.forEach(p => {
-          const win = p.route === best;
-          p.el.classList.add(win ? "best" : "dim");
-          p.wire.setAttribute("class", win ? "wire lit" : "wire dim");
-        });
-        say(`Best price: the <b>${esc(best)}</b> pool gives <b>${num(d.routes[best])} ${esc(d.token)}</b>`, "good");
-        await new Promise(r => setTimeout(r, dur(700)));
+        venues.forEach(v => v.el.classList.toggle("best", v === venueOf(d.best)));
+        say(`Best single pool: <b>${esc(d.best)}</b> gives <b>${num(d.routes[d.best])} ${esc(d.token)}</b>`, "good");
+        await pause(600);
         return;
       }
       case "quote:fail":
-        pools.forEach(p => { p.el.className = "piece pool none"; sub(p.el, "no liquidity"); });
-        say("No PancakeSwap pool has liquidity for this pair", "bad");
+        venues.forEach(v => { v.el.className = "piece pool none"; sub(v.el, "no liquidity"); });
+        say("No pool takes the whole amount", "bad");
+        return;
+      case "solve:run":
+        focus("router");
+        parts.router.classList.add("check");
+        sub(parts.router, "solving…");
+        say(esc(ev.detail));
+        await pause(350);
+        return;
+      case "solve:ok": {
+        const win = (d.bids || []).find(b => b.winner);
+        parts.router.classList.remove("check");
+        parts.router.classList.add("pop");
+        if (!win) return;
+        plan = win;
+        sub(parts.router, d.bids.length > 1 ? `${d.bids.length} bids · ${win.solver}` : win.solver);
+        showPlan(win);
+        const next = d.bids.filter(b => !b.winner).sort((a, b) => Number(b.out) - Number(a.out))[0];
+        say(`${d.bids.length > 1 ? `${d.bids.length} solvers bid. ` : ""}<b>${esc(win.solver)}</b> wins: ${win.legs.length} leg${win.legs.length > 1 ? "s" : ""} → ` +
+            `<b>${num(win.out)} ${esc(d.token)}</b>` + (!next || Number(win.in) !== Number(next.in) ? ""
+              : Number(next.out) > Number(win.out) ? ` (${esc(next.solver)} pays ${num(next.out - win.out)} more, too little for its extra legs)`
+              : ` (+${num(win.out - next.out)} vs ${esc(next.solver)})`) +
+            (d.partial ? `, filling <b>${num(win.in)} ${esc(d.tokenIn)}</b> at the limit price` : ""), "good");
+        await pause(1100);
+        return;
+      }
+      case "solve:fail":
+        parts.router.classList.remove("check");
+        parts.router.classList.add("bad");
+        say(esc(ev.detail), "bad");
         return;
       case "sign:ok":
         focus("wallet");
         parts.wallet.classList.add("pop");
         sub(parts.wallet, "intent signed ✓");
-        say(`The wallet signs an EIP-712 intent: at least <b>${esc(amount(d.minOut))}</b> back, or nothing`);
-        await new Promise(r => setTimeout(r, dur(650)));
+        say(`The wallet signs an EIP-712 intent: at least <b>${esc(amount(d.minOut))}</b> back${d.partial ? ", or only the parts that pay that price" : ", or nothing"}`);
+        await pause(650);
         return;
       case "signature:ok": case "policy:run":
         focus("gate");
         parts.gate.classList.add("check");
         sub(parts.gate, ev.step === "policy" ? "checking policy" : "signature ✓");
-        say(ev.step === "policy" ? "Guard: checking the cap, slippage and deadline against a fresh quote" : "Guard: the signature recovers to this wallet ✓");
-        await new Promise(r => setTimeout(r, dur(350)));
+        say(ev.step === "policy" ? "Guard: fresh solver quotes, then the cap, slippage and deadline" : "Guard: the signature recovers to this wallet ✓");
+        await pause(350);
         return;
       case "policy:ok":
         sub(parts.gate, "policy ✓");
         say(`Guard: inside the <b>${esc(d.cap)}</b> cap and <b>${esc(d.maxSlippage)}</b> max slippage ✓`);
-        await new Promise(r => setTimeout(r, dur(350)));
+        await pause(350);
         return;
       case "signature:fail": return blocked("Guard: the signature doesn't match this intent, so it's blocked before any funds move");
       case "policy:fail": return blocked("Guard: " + esc(ev.detail));
@@ -525,68 +585,74 @@ function Stage(host) {
         sub(parts.gate, "open");
         wires.w2g.setAttribute("class", "wire lit");
         say("Guard: nonce burned, so the intent can never run twice. <b>The gate opens</b>", "good");
-        await new Promise(r => setTimeout(r, dur(500)));
+        await pause(500);
         return;
       case "approve:run":
         focus("wallet", "router");
-        say(`The wallet lets the router take <b>exactly ${esc(args.amount)} ${esc(args.tokenIn)}</b>, never more`);
+        say(`The wallet lets <b>${esc(d.dex)}</b>'s router take <b>exactly ${esc(d.amount)}</b>, never more`);
         return;
       case "approve:ok": {
         const allow = floor.querySelector(".allow");
-        allow.textContent = `ALLOWANCE = ${args.amount} ${args.tokenIn}`;
+        allowances.push(`${d.amount} → ${d.dex}`);
+        allow.textContent = "ALLOWANCE " + allowances.join(" · ");
         allow.classList.add("on");
         wires.g2r.setAttribute("class", "wire lit");
         if (d.tx) ripple(...AT.wallet);
-        await new Promise(r => setTimeout(r, dur(450)));
+        await pause(450);
         return;
       }
-      case "simulate:run":
+      case "simulate:run": {
+        const v = venueOf(d.route);
         focus("router");
-        say("Dry run: the exact swap is <b>simulated on the fork first</b>, a ghost coin with no funds moving");
-        await fly(bestPool().full, { ...coinIn("ghost"), dur: 1300 });
+        say(`Dry run${d.legs > 1 ? ` ${d.leg}/${d.legs}` : ""}: <b>${esc(d.fn)}</b> on ${esc(d.route)}, simulated first: a ghost coin, no funds move`);
+        await fly(v.full, { ...coinIn("ghost", d.amount), dur: d.legs > 2 ? 800 : 1200 });
         return;
+      }
       case "simulate:ok":
-        say("Dry run passed with no revert. <b>Now for real</b>", "good");
-        await fly(bestPool().back, { cls: "ghost out", sym: (args.tokenOut || "").slice(0, 4), label: "", dur: 900 });
+        say(`Dry run passed with no revert${d.legs > 1 ? ` (leg ${d.leg}/${d.legs})` : ""}`, "good");
+        await fly(venueOf(d.route).back, { cls: "ghost out", sym: (args.tokenOut || "").slice(0, 4), label: "", dur: d.legs > 2 ? 600 : 900 });
         return;
       case "simulate:fail": {
-        const p = bestPool();
-        p.el.classList.add("bad");
-        sub(p.el, "reverted");
-        const c = await fly(p.full, { ...coinIn("ghost"), from: .55, to: 1, dur: 500, keep: true });
+        const v = venueOf(String(ev.detail).split(":")[0]);
+        v.el.classList.add("bad");
+        sub(v.el, "reverted");
+        const c = await fly(v.full, { ...coinIn("ghost"), from: .55, to: 1, dur: 500, keep: true });
         c.classList.add("burst");
         setTimeout(() => c.remove(), 600);
-        say("Dry run reverted: " + esc(ev.detail) + ". <b>Nothing was sent</b>", "bad");
-        await new Promise(r => setTimeout(r, dur(700)));
+        say("Dry run reverted: " + esc(ev.detail) + ". <b>That leg is not sent</b>", "bad");
+        await pause(700);
         return;
       }
-      case "send:run":
+      case "send:run": {
+        const v = venueOf(d.route);
         focus("router");
-        bestPool().wire.setAttribute("class", "wire lit");
-        say(`The router pulls <b>${esc(args.amount)} ${esc(args.tokenIn)}</b> from your wallet into the <b>${esc(best)}</b> pool`);
-        await fly(bestPool().full, { ...coinIn("in"), dur: 1500 });
+        sub(parts.router, d.legs > 1 ? `leg ${d.leg}/${d.legs}` : "sending");
+        v.wire.setAttribute("class", "wire lit");
+        say(`${d.legs > 1 ? `Leg ${d.leg}/${d.legs}: the` : "The"} router pulls <b>${esc(d.amount)}</b> from your wallet into <b>${esc(d.route)}</b>`);
+        await fly(v.full, { ...coinIn("in", d.amount), dur: d.legs > 2 ? 1000 : 1500 });
         return;
+      }
       case "send:ok": {
-        const p = bestPool(), legs = d.transfers || [], me = walletAddr.toLowerCase();
+        const v = venueOf(d.route), legs = d.transfers || [], me = walletAddr.toLowerCase();
         const got = legs.find(l => l.to.toLowerCase() === me), paid = legs.find(l => l.from.toLowerCase() === me);
         floor.querySelector(".blockno").textContent = "BLOCK " + Number(d.block).toLocaleString();
-        ripple(POOL_X, parseFloat(p.el.style.top));
+        ripple(VENUE_X, v.y);
         ripple(...AT.router);
-        if (got) sub(p.el, "pool " + short(got.from));
-        p.back.setAttribute("class", "wire back lit");
-        say(`Mined in block <b>${Number(d.block).toLocaleString()}</b>. The pool sends <b>${got ? num(got.amount) + " " + esc(got.token) : "the output"}</b> to your wallet`, "good");
-        await fly(p.back, { cls: "out", sym: (args.tokenOut || "").slice(0, 4), label: got ? `${num(got.amount)} ${got.token}` : "", dur: 1500 });
-        parts.wallet.classList.add("pop");
-        sub(parts.wallet, got ? `+${num(got.amount)} ${got.token}` : "received");
-        if (paid) floor.querySelector(".allow").textContent = `SPENT ${num(paid.amount)} ${paid.token} · ALLOWANCE NOW 0`;
-        [wires.w2g, wires.g2r, p.wire].forEach(w => w.setAttribute("class", "wire done"));
+        if (got) received += Number(got.amount);
+        v.back.setAttribute("class", "wire back lit");
+        say(`Mined in block <b>${Number(d.block).toLocaleString()}</b>. ${esc(d.route)} sends <b>${got ? num(got.amount) + " " + esc(got.token) : "the output"}</b> to your wallet`, "good");
+        await fly(v.back, { cls: "out", sym: (args.tokenOut || "").slice(0, 4), label: got ? `${num(got.amount)} ${got.token}` : "", dur: d.legs > 2 ? 1000 : 1500 });
+        parts.wallet.classList.remove("pop"); void parts.wallet.offsetWidth; parts.wallet.classList.add("pop");
+        sub(parts.wallet, got ? `+${num(received)} ${got.token}` : "received");
+        if (paid) floor.querySelector(".allow").textContent = `LEG ${d.leg}/${d.legs} SPENT ${num(paid.amount)} ${paid.token}`;
+        [v.wire].concat(d.leg === d.legs ? [wires.w2g, wires.g2r] : []).forEach(w => w.setAttribute("class", "wire done"));
         return;
       }
       case "send:fail":
-        say("The transaction reverted on-chain, so no funds moved", "bad");
+        say("That leg's transaction reverted on-chain, so its funds didn't move: " + esc(ev.detail), "bad");
         return;
       case "revoke:ok":
-        floor.querySelector(".allow").textContent = "ALLOWANCE RESET TO 0";
+        floor.querySelector(".allow").textContent = "LEFTOVER ALLOWANCE RESET TO 0";
         return;
     }
   };
@@ -639,39 +705,52 @@ function Run() {
       x.innerHTML = '<div class="bars">' + entries.map(([k, v]) => `<div class="bar${k === d.best ? " best" : ""}"><span>${esc(k)}</span>` +
         `<span class="track"><i data-w="${max ? Number(v) / max * 100 : 0}"></i></span><span class="v">${num(v)} ${esc(d.token)}</span></div>`).join("") + "</div>";
       requestAnimationFrame(() => requestAnimationFrame(() => x.querySelectorAll(".track i").forEach(i => i.style.width = i.dataset.w + "%")));
-      caption("pancake", "best: " + d.best);
+      caption("dex", "best pool: " + d.best);
+    } else if (step === "solve" && d.bids) {
+      const win = d.bids.find(b => b.winner), max = Math.max(...d.bids.map(b => Number(b.out)));
+      x.innerHTML = '<div class="bars bids">' + d.bids.map(b => `<div class="bar${b.winner ? " best" : ""}" title="${esc(b.route)}"><span>${esc(b.solver)}</span>` +
+        `<span class="track"><i data-w="${max ? Number(b.out) / max * 100 : 0}"></i></span><span class="v">${num(b.out)} ${esc(d.token)}` +
+        `${b.winner || Number(b.in) !== Number(win.in) ? "" : ` (${b.out - win.out > 0 ? "+" : ""}${num(b.out - win.out)})`} · ${b.legs.length} leg${b.legs.length > 1 ? "s" : ""}</span></div>`).join("") + "</div>" +
+        win.legs.map(l => chip(l.route, l.amount)).join("") + (d.partial ? chip("fills", `${num(win.in)} ${d.tokenIn} at the limit`) : "");
+      requestAnimationFrame(() => requestAnimationFrame(() => x.querySelectorAll(".track i").forEach(i => i.style.width = i.dataset.w + "%")));
+      caption("dex", win.legs.length > 1 ? `${win.legs.length}-leg split` : win.route);
     } else if (step === "sign") {
-      x.innerHTML = chip("nonce", short(d.nonce)) + chip("min out", amount(d.minOut)) + chip("slippage", d.slippage) +
+      x.innerHTML = chip("nonce", short(d.nonce)) + chip("min out", amount(d.minOut)) + chip(String(d.slippage).startsWith("limit") ? "limit" : "slippage", String(d.slippage).replace("limit ", "")) +
+                    (d.partial ? chip("partial fill", "allowed") : "") +
                     chip("expires", new Date(d.deadline * 1000).toLocaleTimeString()) + chip("domain", d.domain);
       caption("wallet", "intent signed");
     } else if (step === "signature" && d.signer) {
       x.innerHTML = chip("signer", short(d.signer));
     } else if (step === "policy" && d.cap) {
-      x.innerHTML = chip("per-trade cap", d.cap) + chip("max slippage", d.maxSlippage);
+      x.innerHTML = chip("per-trade cap", d.cap) + chip("max slippage", d.maxSlippage) + chip("routing", d.routing) + chip("plan", d.plan);
       caption("guard", "all checks passed");
     } else if (step === "nonce" && d.nonce) {
       x.innerHTML = chip("nonce", short(d.nonce));
     } else if (step === "approve" && d.spender) {
-      x.innerHTML = chip("spender", short(d.spender)) + (d.tx ? copyChip("tx", short(d.tx), d.tx) : "");
+      x.innerHTML = chip(d.dex || "spender", short(d.spender)) + (d.amount ? chip("exactly", d.amount) : "") + (d.tx ? copyChip("tx", short(d.tx), d.tx) : "");
     } else if (step === "simulate" && d.fn) {
-      x.innerHTML = chip("router", short(d.router)) + chip("call", d.fn + "()") + (d.selector ? chip("selector", d.selector) + copyChip("calldata", d.bytes + " bytes", d.calldata) : "");
-      caption("pancake", d.fn);
+      x.innerHTML = (d.legs > 1 ? chip("leg", `${d.leg}/${d.legs}`) : "") + chip("pool", d.route) + chip("router", short(d.router)) + chip("call", d.fn) +
+                    (d.selector ? chip("selector", d.selector) + chip("min out", d.minOut) + copyChip("calldata", d.bytes + " bytes", d.calldata) : "");
+      caption("dex", d.fn);
     } else if (step === "send" && d.tx) {
-      x.innerHTML = chip("block", Number(d.block).toLocaleString()) + chip("gas", Number(d.gas).toLocaleString()) + txChips(d.tx);
+      x.innerHTML = (d.legs > 1 ? chip("leg", `${d.leg}/${d.legs}`) : "") + chip("pool", d.route) +
+                    chip("block", Number(d.block).toLocaleString()) + chip("gas", Number(d.gas).toLocaleString()) + txChips(d.tx);
       caption("anvil", "block " + Number(d.block).toLocaleString());
     }
   }
   function result(name, r) {
     if (r && r.error) return row(null, "res fail", "Tool error", esc(r.error));
     if (name === "swap" && r && r.status) {
+      const filled = r.status === "FILLED" || r.status === "PARTIAL";
       const why = r.status === "FILLED"
         ? `Received <b>${num(r.realizedOut)} ${esc(r.tokenOut)}</b> (quoted ${num(r.quotedOut)}, minimum ${num(r.minAmountOut)}) via ${esc(r.route)}.`
+        : r.status === "PARTIAL" ? `Received <b>${num(r.realizedOut)} ${esc(r.tokenOut)}</b> via ${esc(r.route)}: ${esc(r.reasons)}.`
         : r.status === "BLOCKED" ? "Stopped by the wallet before anything was sent: " + esc(r.reasons)
         : "Not sent: " + esc(r.reasons) + ". Any approval was reset to 0.";
-      const li = row(null, `res ${r.status} ${r.status === "FILLED" ? "ok" : "fail"}`,
+      const li = row(null, `res ${r.status} ${filled ? "ok" : "fail"}`,
                      `<span class="badge ${r.status}">${r.status}</span>${esc(r.amountIn)} ${esc(r.tokenIn)} → ${esc(r.tokenOut)}`, why);
-      finish(li, r.status === "FILLED" ? "ok" : "fail");
-      if (r.txHash) li.querySelector(".extra").innerHTML = txChips(r.txHash);
+      finish(li, filled ? "ok" : "fail");
+      if (r.txHash) li.querySelector(".extra").innerHTML = r.txHash.split(",").map(txChips).join("");
       return;
     }
     if (name === "check_signature" && r && r.risk) {
@@ -682,7 +761,7 @@ function Run() {
   }
   function summary(name, r) {
     if (!r || typeof r !== "object" || r.error) return "";
-    if (name === "quote_swap" && r.bestRoute) return `Best: ${esc(r.bestRoute)} → ${num(r.amountOut)} ${esc(r.tokenOut)}`;
+    if (name === "quote_swap" && r.bestRoute) return `Plan (${esc(r.routing)}): ${esc(r.bestRoute)} → ${num(r.amountOut)} ${esc(r.tokenOut)}`;
     if (name === "get_balances") return Object.entries(r).map(([k, v]) => `${esc(k)} ${num(v)}`).join(" · ");
     if (name === "get_trades" && Array.isArray(r)) return `${r.length} trade${r.length === 1 ? "" : "s"} read from the audit log`;
     return "";
@@ -776,6 +855,7 @@ async function refreshWallet() {
     const [w, b, trades] = await Promise.all([getJson("/api/wallet"), getJson("/api/wallet/balances"), getJson("/api/trades?limit=6")]);
     $("address").textContent = w.address;
     walletAddr = w.address;
+    DEXES = w.dexes || [];
     $("balances").innerHTML = Object.entries(b).map(([k, v]) => {
       const d = k in lastBalances ? Number(v) - Number(lastBalances[k]) : 0, move = Math.abs(d) > 1e-9 ? (d > 0 ? "up" : "down") : "";
       return `<tr class="${move}"><td>${esc(k)}</td><td>${num(v)}${move ? `<span class="delta">${d > 0 ? "▲ +" : "▼ "}${num(d)}</span>` : ""}</td></tr>`;
@@ -793,6 +873,7 @@ async function refreshWallet() {
 async function loadPolicy() {
   try {
     const p = (await getJson("/api/wallet")).policy;
+    $("routing").value = p.routing;
     $("slip").value = p.maxSlippageBps / 100;
     $("caps").innerHTML = Object.entries(p.perTradeCap).map(([k, v]) =>
       `<div class="prow"><label for="cap-${esc(k)}">Max ${esc(k)} per trade</label>` +
@@ -804,7 +885,7 @@ $("policyForm").onsubmit = async e => {
   e.preventDefault();
   const perTradeCap = {};
   document.querySelectorAll("#caps input").forEach(i => perTradeCap[i.dataset.token] = i.value);
-  const body = { maxSlippageBps: Math.round(parseFloat($("slip").value) * 100), perTradeCap };
+  const body = { maxSlippageBps: Math.round(parseFloat($("slip").value) * 100), perTradeCap, routing: $("routing").value };
   const r = await fetch("/api/wallet/policy", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const out = await r.json().catch(() => ({}));
   $("policyMsg").textContent = r.ok ? "Saved. The next swap uses it." : (out.error || "Could not save");
@@ -860,13 +941,17 @@ EXAMPLES.forEach(([label, prompt]) => {
   const b = document.createElement("button");
   b.type = "button";
   b.textContent = label;
-  b.onclick = () => send(prompt);
+  b.onclick = async () => {
+    try { send(typeof prompt === "function" ? await prompt() : prompt); }
+    catch (e) { add("msg error", esc("Could not prepare the example: " + e.message)); }
+  };
   $("examples").append(b);
 });
 $("form").onsubmit = e => { e.preventDefault(); send($("input").value); };
 $("input").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("input").value); } };
 loadPolicy();
-add("msg agent", '<span class="who">Agent</span>' + "Hi! I'm the wallet's agent. I can show balances, quote swaps, swap tokens and check signatures. " +
+add("msg agent", '<span class="who">Agent</span>' + "Hi! I'm the wallet's agent. I can show balances, quote swaps across PancakeSwap and Uniswap, swap tokens (also as limit orders " +
+    "that may fill in part) and check signatures. " +
     "Each run is drawn live: the path diagram shows where the work is happening, and the timeline shows every check the wallet makes.");
 refreshWallet();
 </script>

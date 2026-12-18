@@ -11,13 +11,26 @@ public record WalletProperties(
         String rpcUrl,
         long chainId,
         String privateKey,
-        Pancake pancake,
+        List<Dex> dexes,
         Map<String, Token> tokens,
         Policy policy) {
 
-    public record Pancake(String v2Router, String v3Quoter, String v3Router, List<Integer> v3Fees) {}
+    /**
+     * One DEX the wallet may route through. Its router is the only contract the wallet approves or calls for it.
+     * V2: a UniswapV2Router02-style router. V3: QuoterV2 plus a SwapRouter whose exactInputSingle takes a deadline
+     * (PancakeSwap). V3_ROUTER02: QuoterV2 plus SwapRouter02, whose exactInputSingle has no deadline, so the swap is
+     * wrapped in multicall(deadline, [swap]) (Uniswap on BSC).
+     */
+    public record Dex(String name, Kind kind, String router, String quoter, List<Integer> fees) {
+        public enum Kind { V2, V3, V3_ROUTER02 }
 
-    public record Policy(int maxSlippageBps, Map<String, BigDecimal> perTradeCap) {}
+        public List<Integer> fees() {
+            return kind == Kind.V2 || fees == null ? List.of(0) : fees;
+        }
+    }
+
+    /** routing: best (one pool), split (one pool or a split across pools, whichever pays more) or competition (every solver bids). */
+    public record Policy(int maxSlippageBps, Map<String, BigDecimal> perTradeCap, String routing) {}
 
     public record Token(String address, int decimals) {
 

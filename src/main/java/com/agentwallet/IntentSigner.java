@@ -25,7 +25,7 @@ public class IntentSigner {
 
     static final String DOMAIN_TYPE = "EIP712Domain(string name,string version,uint256 chainId)";
     static final String INTENT_TYPE = "SwapIntent(address tokenIn,address tokenOut,uint256 amountIn,"
-            + "uint256 minAmountOut,uint256 nonce,uint256 deadline)";
+            + "uint256 minAmountOut,uint256 nonce,uint256 deadline,bool allowPartialFill)";
 
     private static final byte[] INTENT_TYPEHASH = keccak(INTENT_TYPE);
 
@@ -52,7 +52,8 @@ public class IntentSigner {
                 word(i.amountIn()),
                 word(i.minAmountOut()),
                 word(i.nonce()),
-                word(BigInteger.valueOf(i.deadline()))));
+                word(BigInteger.valueOf(i.deadline())),
+                word(i.allowPartialFill() ? BigInteger.ONE : BigInteger.ZERO)));
         return Hash.sha3(concat(new byte[] {0x19, 0x01}, domainSeparator, structHash));
     }
 
