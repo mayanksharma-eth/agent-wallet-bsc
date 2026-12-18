@@ -11,9 +11,6 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
 
 <img width="1752" height="897" alt="image" src="https://github.com/user-attachments/assets/deda4f56-dc61-4819-9717-c98b3cbe8550" />
 
-<details>
-<summary>Architecture as text</summary>
-
 ```
    AI agent (Claude Desktop / Code, any MCP client)        scripts, curl
                 │ MCP over SSE  /sse                             │ REST  /api
@@ -34,8 +31,6 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
                                             ▼
           BSC, chain 56 (Anvil fork): PancakeSwap V2 Router · V3 QuoterV2 · V3 SwapRouter
 ```
-
-</details>
 
 | File | Role |
 |---|---|
