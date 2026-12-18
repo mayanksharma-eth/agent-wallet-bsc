@@ -1,5 +1,7 @@
 package com.agentwallet;
 
+import java.time.Duration;
+import okhttp3.OkHttpClient;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 import org.springframework.boot.SpringApplication;
@@ -20,9 +22,11 @@ public class AgentWalletApplication {
         SpringApplication.run(AgentWalletApplication.class, args);
     }
 
+    /** 60s read timeout: on a fork, the first touch of a pool pulls its storage from the upstream RPC. */
     @Bean
     Web3j web3j(WalletProperties props) {
-        return Web3j.build(new HttpService(props.rpcUrl()));
+        var http = new OkHttpClient.Builder().readTimeout(Duration.ofSeconds(60)).build();
+        return Web3j.build(new HttpService(props.rpcUrl(), http));
     }
 
     @Bean
@@ -32,7 +36,7 @@ public class AgentWalletApplication {
 
     /** Exposes the @Tool methods as MCP tools over SSE (spring.ai.mcp.server.*). */
     @Bean
-    ToolCallbackProvider walletTools(WalletTools tools) {
+    ToolCallbackProvider mcpTools(WalletTools tools) {
         return MethodToolCallbackProvider.builder().toolObjects(tools).build();
     }
 }
