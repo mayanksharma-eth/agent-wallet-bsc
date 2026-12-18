@@ -1,0 +1,2 @@
+# The chat demo page is one self-contained HTML file; keep it out of GitHub's language stats.
+src/main/resources/static/*.html linguist-detectable=false
