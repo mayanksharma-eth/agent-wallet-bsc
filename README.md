@@ -23,14 +23,28 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
 | [`TransferIndexer`](src/main/java/com/agentwallet/TransferIndexer.java) | Transfer log poller |
 | [`WalletTools`](src/main/java/com/agentwallet/WalletTools.java) | MCP tools |
 
-## What every execute enforces
+## How the wallet guard works
 
-Checks run in order and the first failure stops the trade. Every attempt is written to the `trades` table, blocked ones included.
+The agent never gets a raw "send transaction" tool. It can read balances and quotes and ask for a swap, and the wallet decides whether the swap happens. There are two guards: every swap goes through a fixed chain of checks, and SignatureGuard scores any other typed data the agent is asked to sign.
+
+### 1. Swaps: sign an intent, then execute it
+
+**Sign** (the `swap` tool, or `POST /api/intents`). The wallet quotes PancakeSwap V2 and all four V3 fee tiers and takes the best route. It builds a `SwapIntent` with `minAmountOut` set to that quote minus the requested slippage, a random 64-bit nonce and a deadline 5 minutes ahead, and signs it as EIP-712 typed data (domain `AgentWallet`, version `1`, chain 56).
+
+**Execute** (the same `swap` tool, or `POST /api/intents/execute`). The signature is checked first, and a bad signature stops the trade there. Any change to a signed field changes the EIP-712 digest, so the signature recovers a different address:
+
+```
+sign:    digest(tokenIn, tokenOut, 1 WBNB,   minOut, nonce, deadline) → signature
+execute: digest(tokenIn, tokenOut, 1.5 WBNB, minOut, nonce, deadline) + same signature
+         → recovers 0x779e…, not the wallet → BLOCKED
+```
+
+The policy checks then all run, and every reason that applies is reported, not just the first. Every attempt is written to the `trades` table, blocked ones included.
 
 | Check | Blocked with (verbatim) |
 |---|---|
 | EIP-712 signature recovers the wallet | `signature does not match this intent: recovered 0x…, expected 0x… (a field was changed after signing, or another key signed it)` |
-| Nonce not used before | `nonce 1174… was already used (replay)` |
+| Nonce not used before | `nonce 1104… was already used (replay)` |
 | Both tokens on the allowlist | `tokenIn 0x… is not on the token allowlist` |
 | Per-trade cap, in tokenIn units | `amountIn 5 WBNB exceeds the per-trade cap of 2 WBNB` |
 | `minAmountOut` within max slippage of a fresh quote | `minAmountOut allows 5.00% slippage below the current quote; policy max is 1.00%` |
@@ -40,8 +54,21 @@ Once those pass:
 
 - **The nonce is burned first.** It's an insert into a primary-keyed table, so a concurrent replay fails.
 - **The approval is exact.** The wallet calls `approve(router, amountIn)`, never more. If the swap then fails, it resets the allowance to 0.
-- **The exact calldata is simulated** with `eth_call` before signing. If the simulation reverts, nothing is broadcast and the trade is recorded as `FAILED` with the revert reason.
-- **The signed values go on-chain.** `minAmountOut` and `deadline` come from the signed intent and become the router's `amountOutMinimum` and `deadline`.
+- **The exact calldata is simulated** with `eth_call` before the transaction is signed. If the simulation reverts, nothing is broadcast and the trade is recorded as `FAILED` with the revert reason.
+- **The signed values go on-chain.** `minAmountOut` and `deadline` come from the signed intent and become the router's `amountOutMinimum` and `deadline`, so the router itself reverts if the price moves past them between simulation and inclusion.
+- **The result comes from the chain.** `realizedOut` is read from the `Transfer` logs in the swap receipt, not from the quote.
+
+### 2. SignatureGuard: typed data the agent is asked to sign
+
+Most wallet drainers need a single Permit or Permit2 signature: it grants spending rights, and there is no on-chain approval for anyone to review. `check_signature` (or `POST /api/signatures/check`) reads the EIP-712 typed data, walks nested fields and arrays (for `PermitBatch`), and returns a risk with its reasons:
+
+| Risk | When |
+|---|---|
+| HIGH | The domain `chainId` is not 56, an `amount` or `value` is unlimited (≥ 2¹⁶⁰ − 1), the `spender` is not the PancakeSwap V2 or V3 router, or the payload cannot be parsed |
+| MEDIUM | Any Permit or Permit2 message, an `expiration`, `deadline` or `sigDeadline` more than 30 days away, or typed data it does not recognise |
+| LOW | The wallet's own `SwapIntent` |
+
+The guard is advisory. The service has no tool that signs arbitrary typed data, so an agent cannot sign a Permit2 through it at all. The check is for requests the agent receives somewhere else, before it signs them.
 
 ## Quickstart
 
@@ -343,7 +370,7 @@ CI runs `mvn -B test` on every push.
 ## Known limits
 
 - **Fork only.** The key is Anvil account #0, in plain config. There is no KMS, HSM or key rotation, and it has not been run on mainnet.
-- **One key does two jobs.** It signs intents and sends transactions. In production the agent's signing key would be a separate, scoped session key.
+- **One key does two jobs.** It signs intents and sends transactions, so the intent signature proves the intent was not changed between signing and execution and that a REST caller cannot forge one. It is not a second party's approval. In production the agent's signing key would be a separate, scoped session key.
 - **Single-hop routes only:** one V2 pair or one V3 pool. No multi-hop, no split routes, and no gas-aware route choice.
 - **Slippage is checked against the pool's own spot quote.** There is no TWAP or oracle, so a manipulated pool shifts both sides. On mainnet, transactions would go through the public mempool with no private relay.
 - **Caps are per trade, in token units.** There are no daily or rolling limits and no USD-denominated caps.
