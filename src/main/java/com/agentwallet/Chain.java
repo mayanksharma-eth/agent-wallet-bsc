@@ -68,11 +68,17 @@ public class Chain {
      * Nothing is broadcast if the simulation reverts.
      */
     public TransactionReceipt send(String to, String data) throws IOException, TransactionException {
+        return send(to, data, () -> {});
+    }
+
+    /** afterSimulation runs once the dry run has passed, before the transaction is signed and sent. */
+    public TransactionReceipt send(String to, String data, Runnable afterSimulation) throws IOException, TransactionException {
         EthCall sim = ethCall(to, data);
         if (sim.hasError() || sim.isReverted()) {
             throw new TransactionException("simulation reverted: "
                     + (sim.hasError() ? sim.getError().getMessage() : sim.getRevertReason()));
         }
+        afterSimulation.run();
         EthEstimateGas gas = web3j.ethEstimateGas(Transaction.createEthCallTransaction(wallet, to, data)).send();
         if (gas.hasError()) throw new TransactionException("gas estimation failed: " + gas.getError().getMessage());
         BigInteger gasLimit = gas.getAmountUsed().multiply(BigInteger.valueOf(12)).divide(BigInteger.TEN);

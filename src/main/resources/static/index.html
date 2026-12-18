@@ -5,62 +5,246 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agent Wallet (BSC) · chat demo</title>
 <style>
-  :root { --ink:#1b1f3b; --muted:#5b6280; --line:#dde1f0; --bg:#f5f6fc; --card:#fff; --accent:#4f46e5;
-          --ok:#0f7b3f; --ok-bg:#e6f6ec; --bad:#b42318; --bad-bg:#fdecea; --warn:#8a5a00; --warn-bg:#fff4dc; }
+  :root {
+    --bg:#070b18; --panel:rgba(16,22,46,.72); --solid:#111832; --line:rgba(148,163,255,.14);
+    --ink:#e8ebf7; --muted:#8e96b6; --a1:#7c5cff; --a2:#22d3ee; --grad:linear-gradient(135deg,var(--a1),var(--a2));
+    --ok:#34d399; --ok-bg:rgba(52,211,153,.13); --bad:#fb7185; --bad-bg:rgba(251,113,133,.13); --warn:#fbbf24; --warn-bg:rgba(251,191,36,.13);
+    --mono:ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
   * { box-sizing:border-box; }
-  body { margin:0; font:15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
-  header { padding:18px 24px 12px; border-bottom:1px solid var(--line); background:var(--card); }
-  header h1 { margin:0; font-size:20px; }
-  header p { margin:4px 0 0; color:var(--muted); font-size:14px; }
-  main { display:grid; grid-template-columns:minmax(0,2fr) minmax(280px,1fr); gap:20px; padding:20px 24px; max-width:1200px; margin:0 auto; }
-  @media (max-width: 860px) { main { grid-template-columns:1fr; } }
-  .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; }
-  #chat { display:flex; flex-direction:column; height:calc(100vh - 130px); min-height:480px; }
-  #log { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:12px; }
-  .msg { max-width:85%; padding:10px 14px; border-radius:12px; white-space:pre-wrap; overflow-wrap:anywhere; }
-  .user { align-self:flex-end; background:var(--accent); color:#fff; }
-  .agent { align-self:flex-start; background:var(--bg); border:1px solid var(--line); }
-  .error { align-self:flex-start; background:var(--bad-bg); color:var(--bad); }
-  .thinking { color:var(--muted); font-style:italic; }
-  .trade { align-self:flex-start; width:85%; border:1px solid var(--line); border-left:4px solid var(--muted); border-radius:10px; padding:10px 14px; font-size:14px; background:var(--card); }
-  .trade.FILLED { border-left-color:var(--ok); } .trade.BLOCKED { border-left-color:var(--bad); } .trade.FAILED { border-left-color:var(--warn); }
-  .badge { display:inline-block; font-size:12px; font-weight:600; padding:1px 8px; border-radius:99px; margin-right:6px; }
-  .FILLED .badge, .badge.FILLED { background:var(--ok-bg); color:var(--ok); }
-  .BLOCKED .badge, .badge.BLOCKED { background:var(--bad-bg); color:var(--bad); }
-  .FAILED .badge, .badge.FAILED { background:var(--warn-bg); color:var(--warn); }
-  .trade .why { margin-top:6px; color:var(--ink); }
-  .trade .meta { color:var(--muted); margin-top:4px; overflow-wrap:anywhere; }
-  code { font:13px ui-monospace, SFMono-Regular, Menlo, monospace; background:rgba(79,70,229,.08); padding:0 4px; border-radius:4px; }
-  .user code { background:rgba(255,255,255,.2); }
-  #examples { display:flex; flex-wrap:wrap; gap:8px; padding:0 16px 10px; }
-  #examples button { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:99px; padding:5px 12px; font-size:13px; cursor:pointer; }
-  #examples button:hover { border-color:var(--accent); color:var(--accent); }
-  #form { display:flex; gap:8px; padding:12px 16px 16px; border-top:1px solid var(--line); }
-  textarea { flex:1; resize:none; height:44px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; font:inherit; }
-  textarea:focus { outline:2px solid var(--accent); border-color:transparent; }
-  #form button { border:0; background:var(--accent); color:#fff; border-radius:10px; padding:0 18px; font:inherit; font-weight:600; cursor:pointer; }
-  #form button:disabled { opacity:.5; cursor:default; }
-  aside { padding:16px; align-self:start; }
-  aside h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:16px 0 6px; }
+  body { margin:0; font:15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:
+         radial-gradient(1100px 560px at 5% -10%, rgba(124,92,255,.26), transparent 60%),
+         radial-gradient(900px 520px at 105% 5%, rgba(34,211,238,.16), transparent 60%), var(--bg); background-attachment:fixed; }
+  header { position:sticky; top:0; z-index:5; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 24px;
+           border-bottom:1px solid var(--line); background:rgba(7,11,24,.66); backdrop-filter:blur(14px); }
+  .brand { display:flex; align-items:center; gap:12px; }
+  .logo { width:40px; height:40px; border-radius:12px; background:var(--grad); display:grid; place-items:center; color:#fff; box-shadow:0 8px 26px rgba(124,92,255,.45); }
+  h1 { margin:0; font-size:18px; letter-spacing:.01em; }
+  header p { margin:1px 0 0; color:var(--muted); font-size:13px; }
+  .pills { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
+  .pill { display:inline-flex; align-items:center; gap:7px; font-size:12px; padding:4px 11px; border-radius:99px; border:1px solid var(--line); background:rgba(255,255,255,.04); color:var(--muted); }
+  .live { width:7px; height:7px; border-radius:50%; background:var(--ok); animation:beacon 1.8s infinite; }
+  main { display:grid; grid-template-columns:minmax(0,2fr) minmax(290px,1fr); gap:20px; padding:20px 24px; max-width:1240px; margin:0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; } header { flex-direction:column; align-items:flex-start; } .pills { justify-content:flex-start; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:18px; backdrop-filter:blur(14px); box-shadow:0 14px 44px rgba(0,0,0,.35); }
+
+  /* chat */
+  #chat { display:flex; flex-direction:column; height:calc(100vh - 112px); min-height:520px; }
+  #log { flex:1; overflow-y:auto; padding:18px; display:flex; flex-direction:column; gap:14px; scroll-behavior:smooth; }
+  .msg { max-width:85%; padding:10px 14px; border-radius:16px; white-space:pre-wrap; overflow-wrap:anywhere; animation:rise .35s ease-out both; }
+  .user { align-self:flex-end; background:var(--grad); color:#fff; border-bottom-right-radius:5px; box-shadow:0 8px 22px rgba(124,92,255,.3); }
+  .agent { align-self:flex-start; background:rgba(255,255,255,.05); border:1px solid var(--line); border-bottom-left-radius:5px; }
+  .agent .who { display:block; font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; margin-bottom:2px;
+                background:var(--grad); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .error { align-self:flex-start; background:var(--bad-bg); color:var(--bad); border:1px solid rgba(251,113,133,.3); }
+  code { font:12.5px var(--mono); background:rgba(124,92,255,.16); padding:1px 5px; border-radius:5px; }
+  .user code { background:rgba(255,255,255,.22); }
+  #examples { display:flex; flex-wrap:wrap; gap:8px; padding:0 18px 12px; }
+  #examples button { border:1px solid var(--line); background:rgba(255,255,255,.04); color:var(--ink); border-radius:99px; padding:6px 13px; font-size:13px;
+                     cursor:pointer; transition:transform .15s, border-color .15s, box-shadow .15s; }
+  #examples button:hover { transform:translateY(-1px); border-color:var(--a1); box-shadow:0 6px 18px rgba(124,92,255,.28); }
+  #form { display:flex; gap:10px; padding:12px 18px 18px; border-top:1px solid var(--line); }
+  textarea { flex:1; resize:none; height:46px; padding:11px 14px; border:1px solid var(--line); border-radius:14px; font:inherit; color:var(--ink); background:rgba(255,255,255,.04); }
+  textarea:focus { outline:none; border-color:var(--a1); box-shadow:0 0 0 3px rgba(124,92,255,.25); }
+  #form button { display:flex; align-items:center; gap:6px; border:0; background:var(--grad); color:#fff; border-radius:14px; padding:0 20px; font:inherit; font-weight:600;
+                 cursor:pointer; box-shadow:0 8px 22px rgba(124,92,255,.35); transition:transform .15s, opacity .15s; }
+  #form button:hover:not(:disabled) { transform:translateY(-1px); }
+  #form button:disabled { opacity:.45; cursor:default; box-shadow:none; }
+
+  /* live run */
+  .live-run { align-self:stretch; border:1px solid var(--line); border-radius:18px; padding:12px 16px 10px; animation:rise .35s ease-out both;
+         background:linear-gradient(180deg, rgba(124,92,255,.10), rgba(34,211,238,.03)); }
+  .run-head { display:flex; align-items:center; gap:9px; font-size:13px; }
+  .run-head .beat { width:9px; height:9px; border-radius:50%; background:var(--a2); animation:beacon2 1.2s infinite; }
+  .live-run.finished .beat { animation:none; background:var(--ok); }
+  .live-run.finished.error .beat { background:var(--bad); }
+  .run-meta { margin-left:auto; color:var(--muted); font:12px var(--mono); }
+  .flow { display:flex; align-items:flex-start; padding:16px 18px 10px; margin:0 -16px; position:sticky; top:-18px; z-index:2;
+          background:#0e1330; border-bottom:1px solid var(--line); }
+  .node { flex:none; width:96px; display:flex; flex-direction:column; align-items:center; text-align:center; opacity:.5; transition:opacity .3s; }
+  .node .ic { position:relative; width:44px; height:44px; border-radius:14px; display:grid; place-items:center; color:var(--muted);
+              background:rgba(255,255,255,.04); border:1px solid var(--line); transition:all .3s; }
+  .node b { font-size:12px; margin-top:7px; }
+  .node small { font-size:11px; color:var(--muted); line-height:1.3; min-height:29px; overflow-wrap:anywhere; padding:0 2px; }
+  .node.seen { opacity:.92; }
+  .node.seen .ic { color:var(--ink); border-color:rgba(52,211,153,.5); }
+  .node.on { opacity:1; }
+  .node.on .ic { color:#fff; background:var(--grad); border-color:transparent; box-shadow:0 0 26px rgba(124,92,255,.6); animation:breathe 1.4s ease-in-out infinite; }
+  .node.on .ic::after { content:""; position:absolute; inset:-7px; border-radius:19px; border:2px solid var(--a2); animation:ring 1.4s ease-out infinite; }
+  .node.bad .ic { background:var(--bad) !important; color:#fff; border-color:transparent; box-shadow:0 0 24px rgba(251,113,133,.55); animation:shake .45s; }
+  .node.bad .ic::after { display:none; }
+  .link { flex:1; min-width:8px; height:2px; margin-top:21px; position:relative; overflow:hidden; border-radius:2px; background:var(--line); transition:background .3s; }
+  .link.seen { background:rgba(52,211,153,.4); }
+  .link.on { background:rgba(124,92,255,.4); }
+  .link.on::after { content:""; position:absolute; top:-1px; left:-40%; width:40%; height:4px; border-radius:4px;
+                    background:linear-gradient(90deg, transparent, var(--a2), #fff, var(--a2), transparent); animation:packet .85s linear infinite; }
+  @media (max-width: 640px) { .node { width:58px; } .node small { display:none; } }
+  .steps { list-style:none; margin:6px 0 0; padding:0; position:relative; }
+  .steps::before { content:""; position:absolute; left:11px; top:12px; bottom:12px; width:2px; background:linear-gradient(var(--a1), var(--a2)); opacity:.3; }
+  .step { position:relative; padding:5px 0 7px 36px; animation:rise .3s ease-out both; }
+  .step .st { position:absolute; left:0; top:5px; width:24px; height:24px; border-radius:50%; display:grid; place-items:center; color:#fff; font-size:12px; font-weight:700;
+              background:var(--solid); border:2px solid var(--line); }
+  .step.run .st { border-color:rgba(255,255,255,.08); border-top-color:var(--a2); border-right-color:var(--a1); animation:spin .75s linear infinite; }
+  .step.run.think .st, .step.run.tool .st { animation:glow 1.2s ease-in-out infinite; border-color:var(--a1); }
+  .step.ok .st { background:var(--ok); border-color:var(--ok); color:#06281b; animation:pop .45s cubic-bezier(.3,1.7,.5,1); }
+  .step.fail .st { background:var(--bad); border-color:var(--bad); animation:pop .45s cubic-bezier(.3,1.7,.5,1); }
+  .step.fail { animation:shake .45s; }
+  .step.tool .st, .step.think .st { background:var(--grad); border-color:transparent; }
+  .r1 { display:flex; align-items:baseline; gap:10px; }
+  .lbl { font-weight:600; font-size:14px; }
+  .t { margin-left:auto; flex:none; color:var(--muted); font:12px var(--mono); }
+  .det { color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
+  .step.fail .det { color:var(--bad); }
+  .extra:empty { display:none; }
+  .extra { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .chip { display:inline-flex; align-items:center; gap:6px; font:12px var(--mono); color:var(--ink); padding:2px 8px; border-radius:8px;
+          background:rgba(255,255,255,.05); border:1px solid var(--line); animation:rise .3s ease-out both; }
+  .chip i { font:600 10.5px -apple-system, sans-serif; font-style:normal; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+  button.chip { cursor:pointer; position:relative; }
+  button.chip:hover { border-color:var(--a2); }
+  button.chip.copied::after { content:"Copied"; position:absolute; top:-24px; left:50%; transform:translateX(-50%); font:11px -apple-system, sans-serif;
+                              background:var(--ok); color:#06281b; padding:1px 7px; border-radius:6px; animation:rise .2s ease-out; }
+  .bars { width:100%; display:grid; gap:5px; margin-top:2px; }
+  .bar { display:grid; grid-template-columns:72px 1fr auto; align-items:center; gap:10px; font-size:12px; color:var(--muted); }
+  .bar .track { height:8px; border-radius:6px; background:rgba(255,255,255,.06); overflow:hidden; }
+  .bar .track i { display:block; height:100%; width:0; border-radius:6px; background:rgba(148,163,255,.45); transition:width .9s cubic-bezier(.2,.8,.2,1); }
+  .bar .v { font-family:var(--mono); }
+  .bar.best { color:var(--ink); font-weight:600; }
+  .bar.best .track i { background:var(--grad); box-shadow:0 0 12px rgba(34,211,238,.6); }
+  .bar.best .v::after { content:"BEST"; margin-left:7px; font:700 10px -apple-system, sans-serif; color:#06281b; background:var(--ok); padding:1px 6px; border-radius:5px; }
+  .res { margin:4px 0 6px; padding:9px 12px 9px 36px; border-radius:12px; border:1px solid var(--line); background:rgba(255,255,255,.035); }
+  .res .st { left:8px; top:9px; }
+  .res.FILLED { border-color:rgba(52,211,153,.45); box-shadow:0 0 0 0 rgba(52,211,153,.5); animation:rise .3s ease-out both, celebrate 1.6s ease-out .2s; }
+  .res.BLOCKED, .res.risk-HIGH { border-color:rgba(251,113,133,.45); }
+  .res.FAILED, .res.risk-MEDIUM { border-color:rgba(251,191,36,.45); }
+  .dots i { display:inline-block; width:6px; height:6px; margin-right:4px; border-radius:50%; background:var(--a2); animation:bounce 1s infinite; }
+  .dots i:nth-child(2) { animation-delay:.15s; } .dots i:nth-child(3) { animation-delay:.3s; }
+
+  .badge { display:inline-block; font:700 11px -apple-system, sans-serif; letter-spacing:.04em; padding:2px 8px; border-radius:99px; margin-right:7px; vertical-align:1px; }
+  .badge.FILLED, .badge.LOW { background:var(--ok-bg); color:var(--ok); }
+  .badge.BLOCKED, .badge.HIGH { background:var(--bad-bg); color:var(--bad); }
+  .badge.FAILED, .badge.MEDIUM { background:var(--warn-bg); color:var(--warn); }
+
+  /* side panel */
+  aside { padding:18px; align-self:start; }
+  aside h2 { font-size:12px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); margin:18px 0 8px; }
   aside h2:first-child { margin-top:0; }
-  .addr { font:12px ui-monospace, Menlo, monospace; overflow-wrap:anywhere; }
+  .addr { font:12px var(--mono); overflow-wrap:anywhere; color:var(--ink); padding:7px 10px; border-radius:10px; background:rgba(255,255,255,.04); border:1px solid var(--line); }
   table { width:100%; border-collapse:collapse; font-size:14px; }
-  td { padding:3px 0; } td:last-child { text-align:right; font-variant-numeric:tabular-nums; }
-  ul { margin:0; padding-left:18px; color:var(--muted); font-size:13px; }
-  #recent div { font-size:13px; padding:4px 0; border-bottom:1px solid var(--line); }
-  .prow { display:flex; justify-content:space-between; align-items:center; font-size:14px; padding:2px 0; }
-  .prow input { width:96px; text-align:right; padding:3px 6px; border:1px solid var(--line); border-radius:6px; font:inherit; }
-  #policyForm button { margin-top:8px; border:1px solid var(--accent); background:var(--card); color:var(--accent); border-radius:8px; padding:4px 12px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; }
-  #policyMsg { font-size:13px; margin-left:6px; }
-  .note { color:var(--muted); font-size:12px; margin:6px 0 0; }
+  td { padding:4px 0; border-bottom:1px solid rgba(148,163,255,.07); }
+  td:last-child { text-align:right; font-variant-numeric:tabular-nums; font-family:var(--mono); font-size:13px; }
+  tr.up td { animation:flashUp 2s ease-out; } tr.down td { animation:flashDown 2s ease-out; }
+  .delta { display:block; font-size:11px; animation:fadeAway 5s ease-out forwards; }
+  .up .delta { color:var(--ok); } .down .delta { color:var(--bad); }
+  #recent div { font-size:13px; padding:6px 0; border-bottom:1px solid rgba(148,163,255,.07); }
   #recent div:last-child { border-bottom:0; }
+  .prow { display:flex; justify-content:space-between; align-items:center; font-size:14px; padding:3px 0; }
+  .prow input { width:96px; text-align:right; padding:4px 8px; border:1px solid var(--line); border-radius:8px; font:13px var(--mono); color:var(--ink); background:rgba(255,255,255,.04); }
+  .prow input:focus { outline:none; border-color:var(--a1); }
+  #policyForm button { margin-top:10px; border:1px solid var(--a1); background:rgba(124,92,255,.14); color:var(--ink); border-radius:10px; padding:5px 14px;
+                       font:inherit; font-size:13px; font-weight:600; cursor:pointer; }
+  #policyForm button:hover { background:rgba(124,92,255,.28); }
+  #policyMsg { font-size:13px; margin-left:8px; }
+  .note { color:var(--muted); font-size:12px; margin:8px 0 0; }
+
+  /* 3D swap stage: the fork as a platform, the swap path standing on it, coins moving along it */
+  .stage { position:sticky; top:-18px; z-index:2; height:300px; margin:0 -16px; overflow:hidden; perspective:1000px; perspective-origin:50% -10%;
+           background:radial-gradient(620px 240px at 50% 72%, rgba(124,92,255,.2), transparent 70%), #0b1029; border-bottom:1px solid var(--line); }
+  .floor { position:absolute; left:50%; top:52%; width:760px; height:330px; margin:-165px 0 0 -380px; transform-style:preserve-3d;
+           transform:scale(var(--k, 1)) rotateX(56deg); border-radius:26px; border:1px solid rgba(124,92,255,.4);
+           background:linear-gradient(rgba(148,163,255,.07) 1px, transparent 1px) 0 0 / 38px 38px,
+                      linear-gradient(90deg, rgba(148,163,255,.07) 1px, transparent 1px) 0 0 / 38px 38px,
+                      radial-gradient(closest-side, rgba(124,92,255,.24), rgba(12,17,42,.96));
+           box-shadow:0 0 0 1px rgba(34,211,238,.08), 0 0 60px rgba(124,92,255,.25); }
+  .floor > svg { position:absolute; left:0; top:0; overflow:visible; }
+  .wire { fill:none; stroke:rgba(148,163,255,.16); stroke-width:3; stroke-linecap:round; transition:stroke .4s, opacity .4s; }
+  .wire.lit { stroke:url(#wg); stroke-width:4; stroke-dasharray:10 12; animation:dash .7s linear infinite; filter:drop-shadow(0 0 6px rgba(34,211,238,.9)); }
+  .wire.done { stroke:rgba(52,211,153,.6); stroke-dasharray:none; animation:none; }
+  .wire.dim { opacity:.25; }
+  .wire.back.lit { stroke:#34d399; filter:drop-shadow(0 0 6px rgba(52,211,153,.9)); }
+  .track { fill:none; stroke:none; }
+  .floor-print { position:absolute; left:170px; top:16px; font:700 13px var(--mono); letter-spacing:.16em; color:rgba(148,163,255,.4); }
+  .floor-print b { color:var(--a2); }
+  .allow { position:absolute; left:262px; top:252px; font:700 11px var(--mono); color:var(--warn); letter-spacing:.04em; opacity:0; transition:opacity .4s; }
+  .allow.on { opacity:1; }
+  .piece { position:absolute; width:0; height:0; transform-style:preserve-3d; }
+  .piece .shadow { position:absolute; left:-46px; top:-14px; width:92px; height:28px; border-radius:50%; background:radial-gradient(closest-side, rgba(0,0,0,.6), transparent); }
+  .piece .card { position:absolute; left:-52px; bottom:0; width:104px; padding:7px 6px 6px; border-radius:13px; text-align:center; transform-origin:50% 100%;
+                 transform:rotateX(-56deg); background:linear-gradient(180deg, #1d2656, #121838); border:1px solid rgba(148,163,255,.25);
+                 box-shadow:0 6px 0 #0a0e22, 0 12px 26px rgba(0,0,0,.55); transition:transform .4s cubic-bezier(.3,1.5,.5,1), box-shadow .4s, background .4s, opacity .4s; }
+  .piece .card .pi { display:grid; place-items:center; color:var(--a2); }
+  .piece .card b { display:block; font-size:12px; line-height:1.25; }
+  .piece .card small { display:block; font:10.5px var(--mono); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .piece.on .card { background:var(--grad); border-color:transparent; box-shadow:0 6px 0 #3a2c9e, 0 0 36px rgba(124,92,255,.75); }
+  .piece.on .card .pi, .piece.on .card small { color:#fff; }
+  .piece.pool .card { width:118px; left:-59px; }
+  .piece.pool.scan .card { animation:scan .9s ease-in-out infinite; }
+  .piece.pool.best .card { transform:rotateX(-56deg) translateY(-14px) scale(1.08); border-color:var(--a2); box-shadow:0 6px 0 #0b5566, 0 0 40px rgba(34,211,238,.8); }
+  .piece.pool.best .card small { color:var(--a2); }
+  .piece.pool.best .card::after { content:"BEST"; position:absolute; top:-9px; right:-8px; font:800 9.5px -apple-system, sans-serif; color:#06281b; background:var(--ok); padding:1px 6px; border-radius:5px; }
+  .piece.pool.dim .card, .piece.pool.none .card { opacity:.35; }
+  .piece.pool.none .card small { color:var(--bad); }
+  .piece.bad .card { background:var(--bad); border-color:transparent; box-shadow:0 6px 0 #7a1d2c, 0 0 34px rgba(251,113,133,.7); animation:shake .45s; }
+  .piece.bad .card .pi, .piece.bad .card small { color:#fff; }
+  .piece.gate .card { width:84px; left:-42px; }
+  .piece.gate.check .card { animation:scan .8s ease-in-out infinite; border-color:var(--a2); }
+  .piece.gate.open .card { transform:rotateX(-56deg) translateY(10px) scale(.9); background:rgba(52,211,153,.3); border-color:var(--ok); box-shadow:0 6px 0 #0b4d36, 0 0 30px rgba(52,211,153,.6); }
+  .piece.gate.open .card .pi, .piece.gate.open .card small { color:var(--ok); }
+  .piece.pop .card { animation:popcard .5s ease-out; }
+  .coin { position:absolute; width:0; height:0; transform-style:preserve-3d; pointer-events:none; }
+  .coin .face { position:absolute; left:-19px; bottom:4px; width:38px; transform-origin:50% 100%; transform:rotateX(-56deg); transform-style:preserve-3d; text-align:center; }
+  .coin .disc { width:38px; height:38px; border-radius:50%; display:grid; place-items:center; font:800 9.5px -apple-system, sans-serif; color:#2a1d00;
+                background:radial-gradient(circle at 35% 30%, #fff5c4, #f5c542 45%, #a87500); box-shadow:0 0 20px rgba(245,197,66,.85); animation:coin3d 1.1s linear infinite; }
+  .coin.out .disc { color:#03251a; background:radial-gradient(circle at 35% 30%, #d8fff4, #34d399 45%, #0b6b4a); box-shadow:0 0 20px rgba(52,211,153,.9); }
+  .coin.ghost .disc { opacity:.4; box-shadow:0 0 0 2px rgba(255,255,255,.6) inset, 0 0 14px rgba(255,255,255,.35); filter:grayscale(.6); }
+  .coin.note .disc { width:30px; height:30px; margin:0 4px; border-radius:8px; background:var(--grad); color:#fff; box-shadow:0 0 18px rgba(124,92,255,.9); animation:none; }
+  .coin.burst .disc { animation:burst .55s ease-out forwards; }
+  .coin .face span { display:block; margin-top:3px; margin-left:-40px; width:118px; font:700 11px var(--mono); color:#fff; text-shadow:0 1px 6px #000, 0 0 2px #000; }
+  .spark { position:absolute; width:6px; height:6px; margin:-3px 0 0 -3px; border-radius:50%; background:#f5c542; box-shadow:0 0 8px #f5c542; animation:sparkle .7s ease-out forwards; pointer-events:none; }
+  .spark.out { background:#34d399; box-shadow:0 0 8px #34d399; } .spark.ghost { background:#fff; opacity:.4; }
+  .ripple { position:absolute; width:0; height:0; pointer-events:none; }
+  .ripple::before { content:""; position:absolute; left:-12px; top:-12px; width:24px; height:24px; border-radius:50%; border:2px solid var(--a2); box-shadow:0 0 14px var(--a2); animation:shock 1.3s ease-out forwards; }
+  .ticker { position:absolute; left:18px; right:18px; bottom:10px; text-align:center; font-size:13.5px; color:var(--ink); text-shadow:0 1px 8px #000; }
+  .ticker span { display:inline-block; padding:4px 12px; border-radius:99px; background:rgba(7,11,24,.72); border:1px solid var(--line); animation:rise .3s ease-out both; }
+  .ticker span.bad { color:var(--bad); border-color:rgba(251,113,133,.4); } .ticker span.good { color:var(--ok); border-color:rgba(52,211,153,.4); }
+  .verdict { position:absolute; left:14px; top:12px; }
+  .verdict .badge { font-size:12px; padding:4px 11px; animation:pop .45s cubic-bezier(.3,1.7,.5,1); }
+  @keyframes dash { to { stroke-dashoffset:-22; } }
+  @keyframes scan { 50% { box-shadow:0 6px 0 #0a0e22, 0 0 26px rgba(34,211,238,.7); border-color:var(--a2); } }
+  @keyframes popcard { 40% { transform:rotateX(-56deg) translateY(-12px); } }
+  @keyframes coin3d { to { transform:rotateY(360deg); } }
+  @keyframes burst { to { transform:scale(2.2); opacity:0; filter:blur(2px); } }
+  @keyframes sparkle { to { transform:scale(.2); opacity:0; } }
+  @keyframes shock { to { transform:scale(12); opacity:0; } }
+
+  @keyframes rise { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  @keyframes pop { 0% { transform:scale(.4); } 100% { transform:scale(1); } }
+  @keyframes shake { 0%,100% { transform:none; } 20% { transform:translateX(-5px); } 40% { transform:translateX(5px); } 60% { transform:translateX(-3px); } 80% { transform:translateX(3px); } }
+  @keyframes glow { 50% { box-shadow:0 0 16px rgba(124,92,255,.8); } }
+  @keyframes breathe { 50% { transform:scale(1.06); } }
+  @keyframes ring { from { opacity:.85; transform:scale(.85); } to { opacity:0; transform:scale(1.3); } }
+  @keyframes packet { to { left:100%; } }
+  @keyframes bounce { 0%,80%,100% { transform:translateY(0); opacity:.5; } 40% { transform:translateY(-5px); opacity:1; } }
+  @keyframes beacon { 0% { box-shadow:0 0 0 0 rgba(52,211,153,.7); } 100% { box-shadow:0 0 0 9px rgba(52,211,153,0); } }
+  @keyframes beacon2 { 0% { box-shadow:0 0 0 0 rgba(34,211,238,.7); } 100% { box-shadow:0 0 0 9px rgba(34,211,238,0); } }
+  @keyframes celebrate { 0% { box-shadow:0 0 0 0 rgba(52,211,153,.55); } 100% { box-shadow:0 0 0 16px rgba(52,211,153,0); } }
+  @keyframes flashUp { 0% { background:rgba(52,211,153,.25); } 100% { background:transparent; } }
+  @keyframes flashDown { 0% { background:rgba(251,113,133,.22); } 100% { background:transparent; } }
+  @keyframes fadeAway { 0%,70% { opacity:1; } 100% { opacity:0; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } }
 </style>
 </head>
 <body>
 <header>
-  <h1>Agent Wallet (BSC) · chat demo</h1>
-  <p>Ask the agent for quotes and swaps. It can only call wallet tools: every swap is an EIP-712 intent the wallet checks
-     (signature, nonce, policy, simulation) before anything is sent. Test funds on a local fork of BNB Smart Chain.</p>
+  <div class="brand">
+    <div class="logo"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-3 8.3-7 10-4-1.7-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
+    <div>
+      <h1>Agent Wallet</h1>
+      <p>An AI agent with a guarded wallet: every swap is an EIP-712 intent the wallet verifies, checks against policy and simulates before sending.</p>
+    </div>
+  </div>
+  <div class="pills"><span class="pill"><i class="live"></i>Anvil fork · BSC chain 56</span><span class="pill">Test funds only</span></div>
 </header>
 <main>
   <section id="chat" class="panel">
@@ -68,7 +252,7 @@
     <div id="examples"></div>
     <form id="form">
       <textarea id="input" placeholder="e.g. Swap 1 WBNB for USDT" aria-label="Message"></textarea>
-      <button id="send" type="submit">Send</button>
+      <button id="send" type="submit">Send <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
     </form>
   </section>
   <aside class="panel">
@@ -97,37 +281,487 @@ const EXAMPLES = [
   ["Swap with 5% slippage", "Swap 0.5 WBNB for USDT and allow 5% slippage"],
   ["A dApp wants a signature", "A dApp asks me to sign this. Is it safe?\n" + DRAINER],
 ];
+const RPC = "http://127.0.0.1:8545";
 const conversationId = crypto.randomUUID();
 const $ = id => document.getElementById(id);
 
-function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 // The model answers in light markdown: bold and inline code are enough here.
 function md(s) { return esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>"); }
-function short(h) { return h ? h.slice(0, 10) + "…" + h.slice(-6) : ""; }
+function short(h) { return h ? String(h).slice(0, 8) + "…" + String(h).slice(-6) : ""; }
+function num(v) { return Number(v).toLocaleString(undefined, { maximumFractionDigits: 4 }); }
+function amount(s) { const [v, token] = String(s).split(" "); return num(v) + (token ? " " + token : ""); }
+const sleep = t => new Promise(r => setTimeout(r, t));
+function ms(t) { return t < 1000 ? Math.round(t) + " ms" : (t / 1000).toFixed(1) + " s"; }
+const svg = (paths, size = 18) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
+const ICON = {
+  agent: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/>',
+  wallet: '<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18"/><circle cx="16.5" cy="14.5" r="1"/>',
+  guard: '<path d="M12 3l7 3v5c0 4.6-3 8.3-7 10-4-1.7-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/>',
+  pancake: '<path d="M4 8h14l-3-3"/><path d="M20 16H6l3 3"/>',
+  anvil: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>',
+  ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', fail: '<path d="M6 6l12 12M18 6L6 18"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
+};
+const NODES = [["agent", "Agent", "Gemini"], ["wallet", "Wallet", "EIP-712 signer"], ["guard", "Guard", "signature · policy · nonce"],
+               ["pancake", "PancakeSwap", "V2 + V3 routers"], ["anvil", "Anvil", "BSC fork · 56"]];
+const ORDER = NODES.map(n => n[0]);
+// What each wallet stage is called, which parts of the path it touches, and which part a failure belongs to.
+const STEPS = {
+  quote:     ["Find the best route",          ["wallet", "pancake", "anvil"], "pancake"],
+  sign:      ["Sign the intent (EIP-712)",    ["wallet"], "wallet"],
+  signature: ["Verify the signature",         ["guard"], "guard"],
+  policy:    ["Policy check",                 ["guard", "pancake", "anvil"], "guard"],
+  nonce:     ["Burn the nonce",               ["guard"], "guard"],
+  approve:   ["Approve the exact amount",     ["wallet", "anvil"], "anvil"],
+  simulate:  ["Simulate on the fork",         ["guard", "pancake", "anvil"], "pancake"],
+  send:      ["Send and mine",                ["wallet", "pancake", "anvil"], "anvil"],
+  revoke:    ["Revoke the leftover approval", ["wallet", "anvil"], "anvil"],
+};
 
 function add(cls, html) {
   const div = document.createElement("div");
   div.className = cls;
   div.innerHTML = html;
   $("log").append(div);
-  $("log").scrollTop = $("log").scrollHeight;
+  scrollDown();
   return div;
 }
+function scrollDown() { $("log").scrollTop = $("log").scrollHeight; }
+const chip = (k, v) => `<span class="chip"><i>${esc(k)}</i>${esc(v)}</span>`;
+const copyChip = (k, v, text) => `<button type="button" class="chip" data-copy="${esc(text)}" title="Copy"><i>${esc(k)}</i>${esc(v)}${svg(ICON.copy, 12)}</button>`;
+const txChips = tx => copyChip("tx", short(tx), tx) + copyChip("trace", "cast run", `cast run ${tx} --rpc-url ${RPC}`);
 
-function tradeCard(t) {
-  const pair = `${esc(t.amountIn)} ${esc(t.tokenIn)} → ${esc(t.tokenOut)}`;
-  let why;
-  if (t.status === "FILLED") {
-    why = `Passed signature, nonce, policy, exact approval and simulation. Received <b>${esc(t.realizedOut)} ${esc(t.tokenOut)}</b>` +
-          ` (quoted ${esc(t.quotedOut)}, minimum ${esc(t.minAmountOut)}).`;
-  } else if (t.status === "BLOCKED") {
-    why = `Stopped by the wallet before anything was sent: ${esc(t.reasons)}`;
-  } else {
-    why = `Not sent: ${esc(t.reasons)}. Any approval was reset to 0.`;
+function describeTool(name, a) {
+  const pair = a.tokenIn ? ` · ${a.amount ?? ""} ${a.tokenIn} → ${a.tokenOut}` : "";
+  if (name === "swap") return "swap" + pair + (a.slippageBps != null ? ` · max slippage ${a.slippageBps / 100}%` : "");
+  if (name === "quote_swap") return "quote_swap" + pair;
+  if (name === "check_signature") return "check_signature · EIP-712 payload";
+  return name;
+}
+
+// The 3D swap stage. Floor coordinates are 760 x 330 px; the main path runs wallet → guard → router → the five pools.
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const SVGNS = "http://www.w3.org/2000/svg";
+const POOLS = ["V2", "V3 0.01%", "V3 0.05%", "V3 0.25%", "V3 1.0%"];
+const AT = { agent: [92, 70], wallet: [92, 236], gate: [262, 236], router: [430, 236] }, POOL_X = 652, POOL_Y = [44, 104, 164, 224, 284];
+let walletAddr = "";
+
+function Stage(host) {
+  host.innerHTML = `<div class="floor"><svg width="760" height="330"><defs><linearGradient id="wg" x1="0" x2="1">
+      <stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs></svg>
+      <div class="allow"></div><div class="floor-print">ANVIL · BSC FORK · CHAIN 56 · <b class="blockno">LIVE</b></div></div>
+    <div class="verdict"></div><div class="ticker"></div>`;
+  const floor = host.querySelector(".floor"), svgEl = floor.querySelector("svg");
+  const fit = () => host.style.setProperty("--k", Math.min(1, (host.clientWidth - 12) / 760));
+  fit();
+  addEventListener("resize", fit);
+  const path = (d, cls) => { const e = document.createElementNS(SVGNS, "path"); e.setAttribute("d", d); e.setAttribute("class", cls); svgEl.append(e); return e; };
+  const line = (a, b, dy = 0) => `M${a[0]},${a[1] + dy} L${b[0]},${b[1] + dy}`;
+  const curve = (y, dy = 0) => `C${AT.router[0] + 100},${AT.router[1] + dy} ${POOL_X - 110},${y + dy} ${POOL_X},${y + dy}`;
+  function piece(x, y, cls, html) {
+    const el = document.createElement("div");
+    el.className = "piece " + cls;
+    el.style.left = x + "px"; el.style.top = y + "px";
+    el.innerHTML = `<div class="shadow"></div><div class="card">${html}</div>`;
+    floor.append(el);
+    return el;
   }
-  const meta = [t.route && `route ${esc(t.route)}`, t.txHash && `tx <code>${short(t.txHash)}</code>`].filter(Boolean).join(" · ");
-  add(`trade ${t.status}`, `<span class="badge">${t.status}</span><b>${pair}</b><div class="why">${why}</div>` +
-      (meta ? `<div class="meta">${meta}</div>` : ""));
+  const wires = { intent: path(line(AT.agent, AT.wallet), "wire"), w2g: path(line(AT.wallet, AT.gate), "wire"), g2r: path(line(AT.gate, AT.router), "wire") };
+  const pools = POOLS.map((route, i) => {
+    const y = POOL_Y[i];
+    return { route,
+      wire: path(`M${AT.router[0]},${AT.router[1]} ${curve(y)}`, "wire"),
+      full: path(`M${AT.wallet[0]},${AT.wallet[1]} L${AT.router[0]},${AT.router[1]} ${curve(y)}`, "track"),
+      back: path(`M${POOL_X},${y + 14} C${POOL_X - 110},${y + 14} ${AT.router[0] + 100},${AT.router[1] + 14} ${AT.router[0]},${AT.router[1] + 14} L${AT.wallet[0]},${AT.wallet[1] + 14}`, "wire back"),
+      el: piece(POOL_X, y, "pool", `<b>${route === "V2" ? "V2 pair" : route + " pool"}</b><small>waiting</small>`) };
+  });
+  const parts = {
+    agent: piece(...AT.agent, "agent", `<div class="pi">${svg(ICON.agent, 18)}</div><b>Agent</b><small>Gemini</small>`),
+    wallet: piece(...AT.wallet, "wallet", `<div class="pi">${svg(ICON.wallet, 18)}</div><b>Your wallet</b><small>${short(walletAddr) || "agent wallet"}</small>`),
+    gate: piece(...AT.gate, "gate", `<div class="pi">${svg(ICON.guard, 18)}</div><b>Guard</b><small>closed</small>`),
+    router: piece(...AT.router, "router", `<div class="pi">${svg(ICON.pancake, 18)}</div><b>PancakeSwap</b><small>router</small>`),
+  };
+  let args = {}, best = null, settled = false;
+  const sub = (el, text) => el.querySelector("small").textContent = text;
+  const focus = (...keys) => Object.entries(parts).forEach(([k, el]) => el.classList.toggle("on", keys.includes(k)));
+  const say = (text, mood = "") => host.querySelector(".ticker").innerHTML = `<span class="${mood}">${text}</span>`;
+  const bestPool = () => pools.find(p => p.route === best) || pools[1];
+  const dur = d => REDUCED ? 1 : d;
+
+  function spark(x, y, cls) {
+    const s = document.createElement("div");
+    s.className = "spark " + (cls || "");
+    s.style.left = x + "px"; s.style.top = y + "px";
+    floor.append(s);
+    setTimeout(() => s.remove(), 700);
+  }
+  function ripple(x, y) {
+    const r = document.createElement("div");
+    r.className = "ripple";
+    r.style.left = x + "px"; r.style.top = y + "px";
+    floor.append(r);
+    setTimeout(() => r.remove(), 1400);
+  }
+  // Moves a coin along an SVG path from one fraction of its length to another; resolves with the coin element.
+  function fly(track, o) {
+    let c = o.coin;
+    if (!c) {
+      c = document.createElement("div");
+      c.className = "coin " + (o.cls || "");
+      c.innerHTML = `<div class="face"><div class="disc">${esc(o.sym || "")}</div><span>${esc(o.label || "")}</span></div>`;
+      floor.append(c);
+    }
+    const L = track.getTotalLength(), from = o.from ?? 0, to = o.to ?? 1, ms = dur(o.dur ?? 1200), t0 = performance.now();
+    let frame = 0;
+    return new Promise(done => {
+      (function step(now) {
+        const t = Math.min(1, (now - t0) / ms), e = t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+        const pt = track.getPointAtLength(L * (from + (to - from) * e));
+        c.style.left = pt.x + "px"; c.style.top = pt.y + "px";
+        if (++frame % 3 === 0) spark(pt.x, pt.y, o.cls);
+        if (t < 1) requestAnimationFrame(step);
+        else { if (!o.keep) setTimeout(() => c.remove(), 200); done(c); }
+      })(t0);
+    });
+  }
+  const coinIn = (cls = "") => ({ cls, sym: (args.tokenIn || "").slice(0, 4), label: `${args.amount ?? ""} ${args.tokenIn ?? ""}` });
+  async function blocked(text) {
+    parts.gate.classList.remove("check", "open");
+    parts.gate.classList.add("bad");
+    sub(parts.gate, "blocked");
+    say(text, "bad");
+    const track = bestPool().full, stop = (AT.gate[0] - AT.wallet[0] - 26) / track.getTotalLength();
+    const c = await fly(track, { ...coinIn("in"), to: stop, dur: 650, keep: true });
+    await fly(track, { coin: c, from: stop, to: 0, dur: 650 });
+  }
+  function reset(a) {
+    args = a; best = null; settled = false;
+    pools.forEach(p => { p.el.className = "piece pool"; sub(p.el, "waiting"); p.wire.setAttribute("class", "wire"); p.back.setAttribute("class", "wire back"); });
+    Object.values(wires).forEach(w => w.setAttribute("class", "wire"));
+    parts.gate.className = "piece gate"; sub(parts.gate, "closed");
+    floor.querySelector(".allow").classList.remove("on");
+    host.querySelector(".verdict").innerHTML = "";
+  }
+
+  return async function on(ev) {
+    if (ev.type === "think") {
+      if (ev.state === "run" && !settled) { focus("agent"); say("The agent is thinking…"); }
+      return;
+    }
+    if (ev.type === "tool") {
+      reset(ev.args && typeof ev.args === "object" ? ev.args : {});
+      focus("agent", "wallet");
+      wires.intent.setAttribute("class", "wire lit");
+      say(`The agent asks the wallet to ${ev.name === "swap" ? "swap" : "quote"} <b>${esc(args.amount)} ${esc(args.tokenIn)} → ${esc(args.tokenOut)}</b>`);
+      await fly(wires.intent, { cls: "note", sym: "call", dur: 700 });
+      wires.intent.setAttribute("class", "wire done");
+      return;
+    }
+    if (ev.type === "tool_done") {
+      const r = ev.result || {};
+      settled = true;
+      focus();
+      if (r.status) host.querySelector(".verdict").innerHTML = `<span class="badge ${r.status}">${r.status}</span>`;
+      if (r.status === "FILLED") { say(`<b>${esc(r.amountIn)} ${esc(r.tokenIn)}</b> left your wallet and <b>${num(r.realizedOut)} ${esc(r.tokenOut)}</b> arrived`, "good"); ripple(...AT.wallet); }
+      else if (ev.name === "quote_swap" && r.bestRoute) say(`Quote only, so no funds moved. Best: ${esc(r.bestRoute)} → <b>${num(r.amountOut)} ${esc(r.tokenOut)}</b>`, "good");
+      return;
+    }
+    if (ev.type !== "step") return;
+    const d = ev.data || {};
+    switch (ev.step + ":" + ev.state) {
+      case "quote:run":
+        focus("router");
+        pools.forEach(p => { p.el.classList.add("scan"); p.wire.setAttribute("class", "wire lit"); });
+        say(`Asking every PancakeSwap pool for a price: <b>eth_call</b> on the fork, nothing is sent`);
+        return;
+      case "quote:ok": {
+        for (const p of pools) {
+          await new Promise(r => setTimeout(r, dur(150)));
+          const v = d.routes && d.routes[p.route];
+          p.el.classList.remove("scan");
+          p.el.classList.add(v ? "quoted" : "none");
+          sub(p.el, v ? `${num(v)} ${d.token}` : "no liquidity");
+        }
+        best = d.best;
+        pools.forEach(p => {
+          const win = p.route === best;
+          p.el.classList.add(win ? "best" : "dim");
+          p.wire.setAttribute("class", win ? "wire lit" : "wire dim");
+        });
+        say(`Best price: the <b>${esc(best)}</b> pool gives <b>${num(d.routes[best])} ${esc(d.token)}</b>`, "good");
+        await new Promise(r => setTimeout(r, dur(700)));
+        return;
+      }
+      case "quote:fail":
+        pools.forEach(p => { p.el.className = "piece pool none"; sub(p.el, "no liquidity"); });
+        say("No PancakeSwap pool has liquidity for this pair", "bad");
+        return;
+      case "sign:ok":
+        focus("wallet");
+        parts.wallet.classList.add("pop");
+        sub(parts.wallet, "intent signed ✓");
+        say(`The wallet signs an EIP-712 intent: at least <b>${esc(amount(d.minOut))}</b> back, or nothing`);
+        await new Promise(r => setTimeout(r, dur(650)));
+        return;
+      case "signature:ok": case "policy:run":
+        focus("gate");
+        parts.gate.classList.add("check");
+        sub(parts.gate, ev.step === "policy" ? "checking policy" : "signature ✓");
+        say(ev.step === "policy" ? "Guard: checking the cap, slippage and deadline against a fresh quote" : "Guard: the signature recovers to this wallet ✓");
+        await new Promise(r => setTimeout(r, dur(350)));
+        return;
+      case "policy:ok":
+        sub(parts.gate, "policy ✓");
+        say(`Guard: inside the <b>${esc(d.cap)}</b> cap and <b>${esc(d.maxSlippage)}</b> max slippage ✓`);
+        await new Promise(r => setTimeout(r, dur(350)));
+        return;
+      case "signature:fail": return blocked("Guard: the signature doesn't match this intent, so it's blocked before any funds move");
+      case "policy:fail": return blocked("Guard: " + esc(ev.detail));
+      case "nonce:fail": return blocked("Guard: this intent was already used (replay), so it's blocked");
+      case "nonce:ok":
+        parts.gate.classList.remove("check");
+        parts.gate.classList.add("open");
+        sub(parts.gate, "open");
+        wires.w2g.setAttribute("class", "wire lit");
+        say("Guard: nonce burned, so the intent can never run twice. <b>The gate opens</b>", "good");
+        await new Promise(r => setTimeout(r, dur(500)));
+        return;
+      case "approve:run":
+        focus("wallet", "router");
+        say(`The wallet lets the router take <b>exactly ${esc(args.amount)} ${esc(args.tokenIn)}</b>, never more`);
+        return;
+      case "approve:ok": {
+        const allow = floor.querySelector(".allow");
+        allow.textContent = `ALLOWANCE = ${args.amount} ${args.tokenIn}`;
+        allow.classList.add("on");
+        wires.g2r.setAttribute("class", "wire lit");
+        if (d.tx) ripple(...AT.wallet);
+        await new Promise(r => setTimeout(r, dur(450)));
+        return;
+      }
+      case "simulate:run":
+        focus("router");
+        say("Dry run: the exact swap is <b>simulated on the fork first</b>, a ghost coin with no funds moving");
+        await fly(bestPool().full, { ...coinIn("ghost"), dur: 1300 });
+        return;
+      case "simulate:ok":
+        say("Dry run passed with no revert. <b>Now for real</b>", "good");
+        await fly(bestPool().back, { cls: "ghost out", sym: (args.tokenOut || "").slice(0, 4), label: "", dur: 900 });
+        return;
+      case "simulate:fail": {
+        const p = bestPool();
+        p.el.classList.add("bad");
+        sub(p.el, "reverted");
+        const c = await fly(p.full, { ...coinIn("ghost"), from: .55, to: 1, dur: 500, keep: true });
+        c.classList.add("burst");
+        setTimeout(() => c.remove(), 600);
+        say("Dry run reverted: " + esc(ev.detail) + ". <b>Nothing was sent</b>", "bad");
+        await new Promise(r => setTimeout(r, dur(700)));
+        return;
+      }
+      case "send:run":
+        focus("router");
+        bestPool().wire.setAttribute("class", "wire lit");
+        say(`The router pulls <b>${esc(args.amount)} ${esc(args.tokenIn)}</b> from your wallet into the <b>${esc(best)}</b> pool`);
+        await fly(bestPool().full, { ...coinIn("in"), dur: 1500 });
+        return;
+      case "send:ok": {
+        const p = bestPool(), legs = d.transfers || [], me = walletAddr.toLowerCase();
+        const got = legs.find(l => l.to.toLowerCase() === me), paid = legs.find(l => l.from.toLowerCase() === me);
+        floor.querySelector(".blockno").textContent = "BLOCK " + Number(d.block).toLocaleString();
+        ripple(POOL_X, parseFloat(p.el.style.top));
+        ripple(...AT.router);
+        if (got) sub(p.el, "pool " + short(got.from));
+        p.back.setAttribute("class", "wire back lit");
+        say(`Mined in block <b>${Number(d.block).toLocaleString()}</b>. The pool sends <b>${got ? num(got.amount) + " " + esc(got.token) : "the output"}</b> to your wallet`, "good");
+        await fly(p.back, { cls: "out", sym: (args.tokenOut || "").slice(0, 4), label: got ? `${num(got.amount)} ${got.token}` : "", dur: 1500 });
+        parts.wallet.classList.add("pop");
+        sub(parts.wallet, got ? `+${num(got.amount)} ${got.token}` : "received");
+        if (paid) floor.querySelector(".allow").textContent = `SPENT ${num(paid.amount)} ${paid.token} · ALLOWANCE NOW 0`;
+        [wires.w2g, wires.g2r, p.wire].forEach(w => w.setAttribute("class", "wire done"));
+        return;
+      }
+      case "send:fail":
+        say("The transaction reverted on-chain, so no funds moved", "bad");
+        return;
+      case "revoke:ok":
+        floor.querySelector(".allow").textContent = "ALLOWANCE RESET TO 0";
+        return;
+    }
+  };
+}
+
+// One agent turn, drawn live from the server's events: the path diagram on top, the step timeline below.
+function Run() {
+  const el = add("live-run", `<div class="run-head"><span class="beat"></span><b>Live run</b><span class="run-meta">0.0 s</span></div>
+    <div class="flow">${NODES.map(([k, name, cap], i) => (i ? '<div class="link"></div>' : "") +
+      `<div class="node" data-n="${k}"><div class="ic">${svg(ICON[k], 20)}</div><b>${name}</b><small>${cap}</small></div>`).join("")}</div>
+    <ol class="steps"></ol>`);
+  const list = el.querySelector(".steps"), links = [...el.querySelectorAll(".link")], open = {}, t0 = performance.now();
+  let count = 0, ended = false, firstAt = 0, lastAt = 0, lastThink = null, stage = null;
+  const timer = setInterval(() => el.querySelector(".run-meta").textContent = ms(performance.now() - t0), 100);
+  const node = k => el.querySelector(`.node[data-n="${k}"]`);
+  const caption = (k, text) => node(k).querySelector("small").textContent = text;
+
+  function activate(keys) {
+    const idx = keys.map(k => ORDER.indexOf(k)), lo = Math.min(...idx), hi = Math.max(...idx);
+    el.querySelectorAll(".node.on").forEach(n => { n.classList.remove("on"); n.classList.add("seen"); });
+    keys.forEach(k => node(k).classList.add("on"));
+    links.forEach((l, i) => { const on = i >= lo && i < hi; l.classList.toggle("on", on); if (on) l.classList.add("seen"); });
+  }
+  function row(key, cls, label, detail, at) {
+    const li = document.createElement("li");
+    li.className = "step " + cls;
+    li.innerHTML = `<span class="st"></span><div class="r1"><span class="lbl">${label}</span><span class="t"></span></div>` +
+                   `<div class="det">${detail || ""}</div><div class="extra"></div>`;
+    li.started = at;
+    if (cls.includes("tool")) li.querySelector(".st").textContent = "ƒ";
+    if (cls.includes("think")) li.querySelector(".st").innerHTML = svg(ICON.agent, 13);
+    list.append(li);
+    count++;
+    if (key) open[key] = li;
+    scrollDown();
+    return li;
+  }
+  function finish(li, state, detail, at) {
+    li.classList.remove("run");
+    li.classList.add(state);
+    li.querySelector(".st").innerHTML = svg(ICON[state === "ok" ? "ok" : "fail"], 13);
+    if (detail != null) li.querySelector(".det").innerHTML = detail;
+    if (li.timed && at && li.started) li.querySelector(".t").textContent = ms(at - li.started);
+  }
+  function details(li, step, d, state) {
+    const x = li.querySelector(".extra");
+    if (!d) return;
+    if (step === "quote" && d.routes) {
+      const entries = Object.entries(d.routes), max = Math.max(...entries.map(([, v]) => Number(v)));
+      x.innerHTML = '<div class="bars">' + entries.map(([k, v]) => `<div class="bar${k === d.best ? " best" : ""}"><span>${esc(k)}</span>` +
+        `<span class="track"><i data-w="${max ? Number(v) / max * 100 : 0}"></i></span><span class="v">${num(v)} ${esc(d.token)}</span></div>`).join("") + "</div>";
+      requestAnimationFrame(() => requestAnimationFrame(() => x.querySelectorAll(".track i").forEach(i => i.style.width = i.dataset.w + "%")));
+      caption("pancake", "best: " + d.best);
+    } else if (step === "sign") {
+      x.innerHTML = chip("nonce", short(d.nonce)) + chip("min out", amount(d.minOut)) + chip("slippage", d.slippage) +
+                    chip("expires", new Date(d.deadline * 1000).toLocaleTimeString()) + chip("domain", d.domain);
+      caption("wallet", "intent signed");
+    } else if (step === "signature" && d.signer) {
+      x.innerHTML = chip("signer", short(d.signer));
+    } else if (step === "policy" && d.cap) {
+      x.innerHTML = chip("per-trade cap", d.cap) + chip("max slippage", d.maxSlippage);
+      caption("guard", "all checks passed");
+    } else if (step === "nonce" && d.nonce) {
+      x.innerHTML = chip("nonce", short(d.nonce));
+    } else if (step === "approve" && d.spender) {
+      x.innerHTML = chip("spender", short(d.spender)) + (d.tx ? copyChip("tx", short(d.tx), d.tx) : "");
+    } else if (step === "simulate" && d.fn) {
+      x.innerHTML = chip("router", short(d.router)) + chip("call", d.fn + "()") + (d.selector ? chip("selector", d.selector) + copyChip("calldata", d.bytes + " bytes", d.calldata) : "");
+      caption("pancake", d.fn);
+    } else if (step === "send" && d.tx) {
+      x.innerHTML = chip("block", Number(d.block).toLocaleString()) + chip("gas", Number(d.gas).toLocaleString()) + txChips(d.tx);
+      caption("anvil", "block " + Number(d.block).toLocaleString());
+    }
+  }
+  function result(name, r) {
+    if (r && r.error) return row(null, "res fail", "Tool error", esc(r.error));
+    if (name === "swap" && r && r.status) {
+      const why = r.status === "FILLED"
+        ? `Received <b>${num(r.realizedOut)} ${esc(r.tokenOut)}</b> (quoted ${num(r.quotedOut)}, minimum ${num(r.minAmountOut)}) via ${esc(r.route)}.`
+        : r.status === "BLOCKED" ? "Stopped by the wallet before anything was sent: " + esc(r.reasons)
+        : "Not sent: " + esc(r.reasons) + ". Any approval was reset to 0.";
+      const li = row(null, `res ${r.status} ${r.status === "FILLED" ? "ok" : "fail"}`,
+                     `<span class="badge ${r.status}">${r.status}</span>${esc(r.amountIn)} ${esc(r.tokenIn)} → ${esc(r.tokenOut)}`, why);
+      finish(li, r.status === "FILLED" ? "ok" : "fail");
+      if (r.txHash) li.querySelector(".extra").innerHTML = txChips(r.txHash);
+      return;
+    }
+    if (name === "check_signature" && r && r.risk) {
+      const li = row(null, `res risk-${r.risk}`, `<span class="badge ${r.risk}">${r.risk} RISK</span>Signature check`, (r.reasons || []).map(esc).join("<br>"));
+      finish(li, r.risk === "LOW" ? "ok" : "fail");
+      if (r.risk !== "LOW") node("guard").classList.add("bad");
+    }
+  }
+  function summary(name, r) {
+    if (!r || typeof r !== "object" || r.error) return "";
+    if (name === "quote_swap" && r.bestRoute) return `Best: ${esc(r.bestRoute)} → ${num(r.amountOut)} ${esc(r.tokenOut)}`;
+    if (name === "get_balances") return Object.entries(r).map(([k, v]) => `${esc(k)} ${num(v)}`).join(" · ");
+    if (name === "get_trades" && Array.isArray(r)) return `${r.length} trade${r.length === 1 ? "" : "s"} read from the audit log`;
+    return "";
+  }
+  function end(state) {
+    if (ended) return;
+    ended = true;
+    clearInterval(timer);
+    el.classList.add("finished", state);
+    el.querySelectorAll(".node.on").forEach(n => { n.classList.remove("on"); n.classList.add("seen"); });
+    links.forEach(l => l.classList.remove("on"));
+    el.querySelector(".run-head b").textContent = state === "error" ? "Run stopped" : "Run complete";
+    el.querySelector(".run-meta").textContent = `${count} steps · ${ms(lastAt - firstAt || performance.now() - t0)}`;
+  }
+
+  return {
+    end,
+    ended: () => ended,
+    handle(ev) {
+      if (!stage && ev.type === "tool" && (ev.name === "swap" || ev.name === "quote_swap")) {
+        const host = document.createElement("div");
+        host.className = "stage";
+        const flow = el.querySelector(".flow");   // kept, hidden: the timeline still updates its nodes
+        flow.style.display = "none";
+        flow.before(host);
+        stage = Stage(host);
+      }
+      const animation = stage ? stage(ev) : null;
+      this.step(ev);
+      return animation;
+    },
+    step(ev) {
+      const at = ev.at;
+      firstAt = firstAt || at;
+      lastAt = at || lastAt;
+      if (ev.type === "think") {
+        if (ev.state === "run") {
+          activate(["agent"]);
+          lastThink = row("think", "run think", "Agent is thinking", '<span class="dots"><i></i><i></i><i></i></span>', at);
+          lastThink.timed = true;
+        } else {
+          open.think.querySelector(".lbl").textContent = "Agent decided";
+          finish(open.think, "ok", "Gemini answered", at);
+          caption("agent", "answered in " + ms(ev.ms));
+        }
+      } else if (ev.type === "tool") {
+        if (lastThink) lastThink.querySelector(".lbl").textContent = "Agent chose a tool";
+        activate(["agent", "wallet"]);
+        const args = ev.args && typeof ev.args === "object" ? ev.args : {};
+        row("tool", "run tool", `Agent calls <code>${esc(describeTool(ev.name, args))}</code>`, "The wallet runs it; the agent only sees the result.", at).timed = true;
+        caption("wallet", ev.name);
+      } else if (ev.type === "step") {
+        const [label, touched, blame] = STEPS[ev.step] || [esc(ev.step), ["wallet"], "wallet"];
+        let li = open[ev.step];
+        if (ev.state === "run" || !li || !li.classList.contains("run")) {
+          li = row(ev.step, "run", label, esc(ev.detail), at);
+          li.timed = ev.state === "run";
+        }
+        activate(touched);
+        if (ev.state === "run") li.querySelector(".det").textContent = ev.detail;
+        else {
+          finish(li, ev.state, esc(ev.detail), at);
+          if (ev.state === "fail") { node(blame).classList.add("bad"); caption(blame, "stopped here"); }
+        }
+        details(li, ev.step, ev.data, ev.state);
+      } else if (ev.type === "tool_done") {
+        const failed = ev.result && ev.result.error;
+        finish(open.tool, failed ? "fail" : "ok", summary(ev.name, ev.result) || null, at);
+        result(ev.name, ev.result);
+      } else if (ev.type === "done") {
+        if (lastThink) lastThink.querySelector(".lbl").textContent = "Agent wrote the reply";
+        end("ok");
+        add("msg agent", '<span class="who">Agent</span>' + md(ev.reply || "(no reply)"));
+      } else if (ev.type === "error") {
+        end("error");
+        add("msg error", esc(ev.error));
+      }
+    },
+  };
 }
 
 async function getJson(url) {
@@ -136,14 +770,20 @@ async function getJson(url) {
   return r.json();
 }
 
+let lastBalances = {};
 async function refreshWallet() {
   try {
     const [w, b, trades] = await Promise.all([getJson("/api/wallet"), getJson("/api/wallet/balances"), getJson("/api/trades?limit=6")]);
     $("address").textContent = w.address;
-    $("balances").innerHTML = Object.entries(b).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
+    walletAddr = w.address;
+    $("balances").innerHTML = Object.entries(b).map(([k, v]) => {
+      const d = k in lastBalances ? Number(v) - Number(lastBalances[k]) : 0, move = Math.abs(d) > 1e-9 ? (d > 0 ? "up" : "down") : "";
+      return `<tr class="${move}"><td>${esc(k)}</td><td>${num(v)}${move ? `<span class="delta">${d > 0 ? "▲ +" : "▼ "}${num(d)}</span>` : ""}</td></tr>`;
+    }).join("");
+    lastBalances = b;
     $("recent").innerHTML = trades.length ? trades.map(t =>
       `<div><span class="badge ${t.status}">${t.status}</span>${esc(t.amountIn)} ${esc(t.tokenIn)} → ${esc(t.tokenOut)}</div>`).join("")
-      : `<div style="color:var(--muted)">none yet</div>`;
+      : '<div style="color:var(--muted)">none yet</div>';
   } catch (e) {
     $("address").textContent = "Wallet unreachable. Is the app (and Anvil) running?";
   }
@@ -172,23 +812,43 @@ $("policyForm").onsubmit = async e => {
   if (r.ok) loadPolicy();
 };
 
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-copy]");
+  if (!b || !navigator.clipboard) return;
+  navigator.clipboard.writeText(b.dataset.copy).then(() => { b.classList.add("copied"); setTimeout(() => b.classList.remove("copied"), 1200); });
+});
+
 async function send(text) {
   text = text.trim();
   if (!text) return;
   add("msg user", md(text.length > 400 ? text.slice(0, 400) + "…" : text));
   $("input").value = "";
   $("send").disabled = true;
-  const wait = add("msg agent thinking", "Agent is working…");
+  let run = null;
   try {
     const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
                                          body: JSON.stringify({ conversationId, message: text }) });
-    const body = await r.json();
-    wait.remove();
-    if (!r.ok) { add("msg error", esc(body.error || r.statusText)); return; }
-    body.trades.forEach(tradeCard);
-    add("msg agent", md(body.reply || "(no reply)"));
+    if (!r.ok) { const body = await r.json().catch(() => ({})); add("msg error", esc(body.error || r.statusText)); return; }
+    run = Run();
+    const reader = r.body.getReader(), decoder = new TextDecoder();
+    let buf = "", playback = Promise.resolve();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      for (let i; (i = buf.indexOf("\n\n")) >= 0; buf = buf.slice(i + 2)) {
+        const line = buf.slice(0, i);
+        if (!line.startsWith("data: ")) continue;
+        const ev = JSON.parse(line.slice(6));
+        // A wallet run on a warm fork takes ~0.3 s, too fast to follow, so steps are played at a readable pace.
+        // The durations shown come from the server's timestamps, so they stay real.
+        playback = playback.then(async () => { await run.handle(ev); if (ev.type === "step" || ev.type === "tool") await sleep(200); });
+      }
+    }
+    await playback;
+    if (!run.ended()) { run.end("error"); add("msg error", "The connection closed before the agent finished."); }
   } catch (e) {
-    wait.remove();
+    if (run) run.end("error");
     add("msg error", esc("Could not reach the wallet: " + e.message));
   } finally {
     $("send").disabled = false;
@@ -206,7 +866,8 @@ EXAMPLES.forEach(([label, prompt]) => {
 $("form").onsubmit = e => { e.preventDefault(); send($("input").value); };
 $("input").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("input").value); } };
 loadPolicy();
-add("msg agent", "Hi! I'm the wallet's agent. I can show balances, quote swaps, swap tokens and check signatures. Try an example below.");
+add("msg agent", '<span class="who">Agent</span>' + "Hi! I'm the wallet's agent. I can show balances, quote swaps, swap tokens and check signatures. " +
+    "Each run is drawn live: the path diagram shows where the work is happening, and the timeline shows every check the wallet makes.");
 refreshWallet();
 </script>
 </body>

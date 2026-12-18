@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -28,6 +30,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 /**
  * Chat demo: a model (Gemini's free tier by default) drives the same five tools as the MCP server. It can only
@@ -89,32 +93,76 @@ public class ChatController {
 
     public record ChatRequest(String conversationId, String message) {}
 
-    /** trades: the swap attempts made during this turn, so the page can show each verdict. */
-    public record ChatReply(String reply, List<Trade> trades) {}
-
+    /**
+     * Streams the turn as Server-Sent Events, so the page can show each stage live: think (a model call), tool and
+     * tool_done (the agent's tool calls), step (wallet stages from {@link Progress}), then done {reply, trades} or error.
+     */
     @PostMapping("/api/chat")
-    public ChatReply chat(@RequestBody ChatRequest req) {
+    public ResponseEntity<StreamingResponseBody> chat(@RequestBody ChatRequest req) {
         if (req.message() == null || req.message().isBlank()) throw new IllegalArgumentException("message is empty");
         if (!hasKey) throw new IllegalStateException("no model API key: set GEMINI_API_KEY (free at https://aistudio.google.com/apikey)");
-        long before = store.trades(1).stream().findFirst().map(Trade::id).orElse(0L);
         List<JsonNode> history = conversations.computeIfAbsent(
                 req.conversationId() == null ? "default" : req.conversationId(), id -> new ArrayList<>());
+        StreamingResponseBody body = out -> Progress.listen(
+                step -> send(out, Map.of("type", "step", "step", step.step(), "state", step.state(),
+                        "detail", String.valueOf(step.detail()), "data", step.data())),
+                () -> turn(req.message(), history, out));
+        return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM).header("Cache-Control", "no-cache").body(body);
+    }
+
+    private void turn(String message, List<JsonNode> history, OutputStream out) {
+        long before = store.trades(1).stream().findFirst().map(Trade::id).orElse(0L);
         synchronized (history) {
             int mark = history.size();
             try {
-                history.add(json.createObjectNode().put("role", "user").put("content", req.message()));
+                history.add(json.createObjectNode().put("role", "user").put("content", message));
                 for (int i = 0; i < MAX_MODEL_CALLS; i++) {
+                    send(out, Map.of("type", "think", "state", "run"));
+                    long start = System.nanoTime();
                     JsonNode reply = complete(history).path("choices").path(0).path("message");
+                    send(out, Map.of("type", "think", "state", "ok", "ms", (System.nanoTime() - start) / 1_000_000));
                     history.add(reply);   // verbatim, thought signatures included
                     JsonNode calls = reply.path("tool_calls");
-                    if (calls.isEmpty()) return new ChatReply(reply.path("content").asText(""), tradesSince(before));
-                    for (JsonNode call : calls) history.add(runTool(call));
+                    if (calls.isEmpty()) {
+                        send(out, Map.of("type", "done", "reply", reply.path("content").asText(""), "trades", tradesSince(before)));
+                        return;
+                    }
+                    for (JsonNode call : calls) {
+                        String name = call.path("function").path("name").asText();
+                        send(out, Map.of("type", "tool", "name", name, "args", parse(call.path("function").path("arguments").asText("{}"))));
+                        ObjectNode result = runTool(call);
+                        history.add(result);
+                        send(out, Map.of("type", "tool_done", "name", name, "result", parse(result.path("content").asText())));
+                    }
                 }
                 throw new IllegalStateException("the agent made more than " + MAX_MODEL_CALLS + " model calls in one turn");
             } catch (RuntimeException e) {
                 history.subList(mark, history.size()).clear();   // a half-finished turn would break the next request
-                throw e;
+                send(out, Map.of("type", "error", "error",
+                        (e instanceof RestClientException ? "model call failed: " : "") + e.getMessage()));
             }
+        }
+    }
+
+    /** One SSE event. Never throws: if the tab is gone, the turn (and any swap in it) still finishes. */
+    private void send(OutputStream out, Map<String, ?> event) {
+        try {
+            var timed = new LinkedHashMap<String, Object>(event);
+            timed.put("at", System.currentTimeMillis());   // the page shows real durations even when it paces playback
+            synchronized (out) {
+                out.write(("data: " + json.writeValueAsString(timed) + "\n\n").getBytes(StandardCharsets.UTF_8));
+                out.flush();
+            }
+        } catch (IOException e) {
+            log.debug("chat stream closed: {}", e.getMessage());
+        }
+    }
+
+    private JsonNode parse(String text) {
+        try {
+            return json.readTree(text);
+        } catch (JsonProcessingException e) {
+            return json.getNodeFactory().textNode(text);
         }
     }
 

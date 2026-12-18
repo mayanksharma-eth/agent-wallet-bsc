@@ -44,7 +44,8 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
 | [`SignatureGuard`](src/main/java/com/agentwallet/SignatureGuard.java) | Permit / Permit2 / unknown typed-data risk |
 | [`TransferIndexer`](src/main/java/com/agentwallet/TransferIndexer.java) | Transfer log poller |
 | [`WalletTools`](src/main/java/com/agentwallet/WalletTools.java) | MCP tools |
-| [`ChatController`](src/main/java/com/agentwallet/ChatController.java) and [`index.html`](src/main/resources/static/index.html) | Chat demo: Gemini calling the same tools |
+| [`ChatController`](src/main/java/com/agentwallet/ChatController.java) and [`index.html`](src/main/resources/static/index.html) | Chat demo: Gemini calling the same tools, drawn live |
+| [`Progress`](src/main/java/com/agentwallet/Progress.java) | Reports each wallet stage to a chat turn as it happens; does nothing for REST and MCP |
 
 ## How the wallet guard works
 
@@ -314,7 +315,7 @@ allowance(wallet, SwapRouter) afterwards: 0
 
 ## Chat demo
 
-A web page where anyone can chat with an AI agent that runs this wallet. The agent (Gemini, on Google's free tier) gets the same five tools as the MCP server and nothing else, so every swap it makes goes through the checks above. [`ChatController`](src/main/java/com/agentwallet/ChatController.java) runs the tool loop itself against Gemini's OpenAI-compatible endpoint: Gemini signs each tool call and needs that signature sent back, which Spring AI 1.0's OpenAI client drops. The page shows each attempt as FILLED or BLOCKED with the wallet's own reasons, next to the live balances and the policy.
+A web page where anyone can chat with an AI agent that runs this wallet. The agent (Gemini, on Google's free tier) gets the same five tools as the MCP server and nothing else, so every swap it makes goes through the checks above. [`ChatController`](src/main/java/com/agentwallet/ChatController.java) runs the tool loop itself against Gemini's OpenAI-compatible endpoint: Gemini signs each tool call and needs that signature sent back, which Spring AI 1.0's OpenAI client drops. Each turn is drawn live. `/api/chat` streams Server-Sent Events as the agent thinks, calls a tool, and as each wallet stage runs: quote, sign, signature, policy, nonce, approve, simulate, send. For swaps and quotes, the page draws a 3D stage: the fork as a platform with the wallet, the Guard gate, the router and the five candidate pools standing on it. The pools light up with their quotes and the best one rises. A ghost coin makes the dry run, then the real input coin travels to the chosen pool and the output coin returns, using the amounts and pool address from the receipt's Transfer events. A blocked intent bounces off the closed gate, and a reverted dry run bursts at the pool. Other turns get a flat path diagram (Agent → Wallet → Guard → PancakeSwap → Anvil). Under either is a timeline with each stage's real data: every route's quote, the signed intent, the router call and its calldata, and the block, gas and tx hash, with a copyable `cast run` command to trace it. Steps are played at a readable pace, and the durations shown are the server's. Every attempt ends as FILLED, BLOCKED or FAILED with the wallet's own reasons, next to the live balances and the policy.
 
 The Policy panel on the page edits the live policy: the max slippage and each token's per-trade cap. A change applies to the next swap and lasts until the app restarts; `wallet.policy` in `application.yml` sets the starting values. The agent cannot change it: it has no tool for that, and the endpoint is only on the REST side.
 
@@ -350,7 +351,7 @@ Things to try: "Swap 1 WBNB for USDT" (FILLED), "Swap 5 WBNB for USDT" (BLOCKED 
 | POST | `/api/intents/execute` `{intent, signature}` | Run the checks above, then swap |
 | GET | `/api/trades` | Audit log: FILLED, BLOCKED and FAILED attempts |
 | POST | `/api/signatures/check` (raw EIP-712 JSON) | `LOW` / `MEDIUM` / `HIGH` with reasons |
-| POST | `/api/chat` `{conversationId, message}` | Chat demo: the agent's reply and the swap attempts it made |
+| POST | `/api/chat` `{conversationId, message}` | Chat demo: streams the turn as Server-Sent Events (`think`, `tool`, `step`, `tool_done`, then `done` with the reply and swap attempts, or `error`) |
 
 Large integers in an intent are JSON strings, so no client rounds them through a double.
 
