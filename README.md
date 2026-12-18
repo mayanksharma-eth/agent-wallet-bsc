@@ -62,7 +62,7 @@ The agent never gets a raw "send transaction" tool. It can read balances and quo
 ```
 sign:    digest(tokenIn, tokenOut, 1 WBNB,   minOut, nonce, deadline, allowPartialFill) → signature
 execute: digest(tokenIn, tokenOut, 1.5 WBNB, minOut, nonce, deadline, allowPartialFill) + same signature
-         → recovers 0x779e…, not the wallet → BLOCKED
+         → recovers 0x67b5…, not the wallet → BLOCKED
 ```
 
 The solvers then bid again on fresh quotes, and the policy checks all run. Every reason that applies is reported, not just the first. Every attempt is written to the `trades` table, blocked ones included.
@@ -143,35 +143,33 @@ The fork RPC has to serve recent state. `https://bsc-dataseed.bnbchain.org` answ
 
 ## Demo
 
-> This run was recorded before multi-DEX routing. The current code passes the same seven checks. Two things differ: step 3 lists all 10 PancakeSwap and Uniswap pools, named like `PancakeSwap V3 0.01%`, and intents carry `allowPartialFill`. Step 10's spender reason also names all four DEXes.
-
-This is real output of `./demo/demo.sh` against an Anvil fork of BSC mainnet on 2026-12-19 (the swap landed in block 140,129,765).
+This is real output of `./demo/demo.sh` against an Anvil fork of BSC mainnet on 2026-12-19 (the swap landed in block 140,146,482). The wallet already held WBNB and USDT from earlier test swaps on that fork, so step 2's balances don't start at zero.
 
 | Step | Result |
 |---|---|
-| 3. Quote 1 WBNB → USDT | V2 442.57 · V3 0.01% **443.40** · V3 0.05% 443.38 · V3 0.25% 441.35 · V3 1% 80.23 |
-| 6. Execute the signed intent | **FILLED** via V3 0.01%: quotedOut `443.404299087020659387`, realizedOut `443.404299087020659387` |
-| 7. Replay the same intent | **BLOCKED**: `nonce 11045213831781666970 was already used (replay)` |
+| 3. Quote 1 WBNB → USDT | 10 pools. Best: Uniswap V3 0.01% **442.81**, then Uniswap V3 0.05% 442.02, PancakeSwap V3 0.01% 441.93 and PancakeSwap V2 441.83. Thin pools pay far less (Uniswap V2 231.14, PancakeSwap V3 1% 80.44) |
+| 6. Execute the signed intent | **FILLED** via Uniswap V3 0.01% (at 1 WBNB a split doesn't pay for its extra leg): quotedOut `442.806250021951879881`, realizedOut `442.806250021951879881` |
+| 7. Replay the same intent | **BLOCKED**: `nonce 9767438819637117448 was already used (replay)` |
 | 8. Sign and execute 5 WBNB | **BLOCKED**: `amountIn 5 WBNB exceeds the per-trade cap of 2 WBNB` |
-| 9. Change amountIn after signing | **BLOCKED**: `signature does not match this intent: recovered 0x779e…0062, expected 0xf39F…2266` |
-| 10. Permit2 drainer payload | **HIGH**: unlimited amount, unknown spender, never expires |
-| 11. `/api/wallet/transfers` | Both legs of the swap indexed after 1 s |
+| 9. Change amountIn after signing | **BLOCKED**: `signature does not match this intent: recovered 0x67b5…4593, expected 0xf39F…2266` |
+| 10. Permit2 drainer payload | **HIGH**: unlimited amount, spender not one of the wallet's DEX routers, never expires |
+| 11. `/api/wallet/transfers` | Both legs of the swap indexed after 3 s |
 
 On-chain, the wallet sent exactly two transactions for the swap. `realizedOut` comes from the swap receipt's `Transfer` logs:
 
 ```
-block 140129764  WBNB.approve(0x1b81D678…eB14 SwapRouter, 1000000000000000000)   # exactly 1 WBNB
-block 140129765  SwapRouter.exactInputSingle(...)  selector 0x414bf389
-allowance(wallet, SwapRouter) afterwards: 0
+block 140146481  WBNB.approve(0xB971eF87…85d2 SwapRouter02, 1000000000000000000)   # exactly 1 WBNB
+block 140146482  SwapRouter02.multicall(deadline, [exactInputSingle(...)])  selector 0x5ae401dc
+allowance(wallet, SwapRouter02) afterwards: 0
 ```
 
 <details>
 <summary>Full demo output</summary>
 
 ```
+
 == 1. Agent wallet and policy
 {
-  "address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
   "policy": {
     "maxSlippageBps": 100,
     "perTradeCap": {
@@ -180,34 +178,42 @@ allowance(wallet, SwapRouter) afterwards: 0
       "USDC": 1000,
       "BUSD": 1000,
       "CAKE": 500
-    }
+    },
+    "routing": "competition"
   },
-  "chainId": 56
+  "chainId": 56,
+  "address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
 }
 
 == 2. Fund the fork: wrap 3 BNB into WBNB (cast, Anvil account #0)
 {
-  "BNB": "9996.999954962",
-  "WBNB": "3",
-  "USDT": "0",
+  "BNB": "9796.998546279",
+  "WBNB": "83",
+  "USDT": "53092.196148622870707273",
   "USDC": "0",
   "BUSD": "0",
   "CAKE": "0"
 }
 
-== 3. Quote 1 WBNB -> USDT across PancakeSwap V2 and V3 fee tiers
+== 3. Quote 1 WBNB -> USDT across every PancakeSwap and Uniswap pool (V2 and each V3 fee tier)
 {
   "tokenIn": "WBNB",
   "tokenOut": "USDT",
   "amountIn": "1",
-  "bestRoute": "V3 0.01%",
-  "amountOut": "443.404299087020659387",
+  "routing": "competition",
+  "bestRoute": "Uniswap V3 0.01%",
+  "amountOut": "442.806250021951879881",
   "routes": {
-    "V2": "442.571531294141057686",
-    "V3 0.01%": "443.404299087020659387",
-    "V3 0.05%": "443.378960619739192251",
-    "V3 0.25%": "441.346580809794477238",
-    "V3 1.0%": "80.230240917070068915"
+    "PancakeSwap V3 0.01%": "441.932199575014237103",
+    "PancakeSwap V3 0.05%": "441.752720327317773218",
+    "PancakeSwap V3 0.25%": "441.081303488182110716",
+    "PancakeSwap V3 1.0%": "80.436062492885094974",
+    "PancakeSwap V2": "441.832073223213026758",
+    "Uniswap V3 0.01%": "442.806250021951879881",
+    "Uniswap V3 0.05%": "442.024577227138837463",
+    "Uniswap V3 0.3%": "422.847381123932338181",
+    "Uniswap V3 1.0%": "431.962023441189672154",
+    "Uniswap V2": "231.139873679811541611"
   }
 }
 
@@ -217,13 +223,14 @@ allowance(wallet, SwapRouter) afterwards: 0
     "tokenIn": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
     "tokenOut": "0x55d398326f99059fF775485246999027B3197955",
     "amountIn": "1000000000000000000",
-    "minAmountOut": "441187277591585556090",
-    "nonce": "11045213831781666970",
-    "deadline": 1797626363
+    "minAmountOut": "440592218771842120481",
+    "nonce": "9767438819637117448",
+    "deadline": 1797634895,
+    "allowPartialFill": false
   },
-  "signature": "0x41cce21afbd155d33c2f61c3943fe1978db20a6004e220355fcd789bcca917c3505ec342aedcb8e6aad137b99fddda43fac3f7260d6f0c72581da3df6fd50ca81c",
-  "route": "V3 0.01%",
-  "quotedOut": "443.404299087020659387"
+  "signature": "0x95fb3a7159904ad19cd95de706b973f15e994d2090a74073244264fefaa5df4e5a1cdf16f6fc818377fe1739735a919b53d190e0e203008d361ca7069ba678601b",
+  "route": "Uniswap V3 0.01%",
+  "quotedOut": "442.806250021951879881"
 }
 
 == 5. Check the agent's own SwapIntent with the signature guard
@@ -241,11 +248,11 @@ allowance(wallet, SwapRouter) afterwards: 0
   "amountIn": "1",
   "tokenIn": "WBNB",
   "tokenOut": "USDT",
-  "route": "V3 0.01%",
-  "quotedOut": "443.404299087020659387",
-  "minAmountOut": "441.18727759158555609",
-  "realizedOut": "443.404299087020659387",
-  "txHash": "0x39d712a68c7a5c1f24e05bce190ec275c240ec7dadce3a2827faf7a79c66e1eb",
+  "route": "Uniswap V3 0.01%",
+  "quotedOut": "442.806250021951879881",
+  "minAmountOut": "440.592218771842120481",
+  "realizedOut": "442.806250021951879881",
+  "txHash": "0x54ce1cfd48ca87efbe67956914e82fb44b79f717e75cad074a22d288d821e2b3",
   "reasons": ""
 }
 ✓ swap FILLED
@@ -256,12 +263,12 @@ allowance(wallet, SwapRouter) afterwards: 0
   "amountIn": "1",
   "tokenIn": "WBNB",
   "tokenOut": "USDT",
-  "route": "V3 0.01%",
-  "quotedOut": "443.382292736555914898",
-  "minAmountOut": "441.18727759158555609",
+  "route": "Uniswap V3 0.01%",
+  "quotedOut": "442.28336156438119748",
+  "minAmountOut": "440.592218771842120481",
   "realizedOut": null,
   "txHash": null,
-  "reasons": "nonce 11045213831781666970 was already used (replay)"
+  "reasons": "nonce 9767438819637117448 was already used (replay)"
 }
 ✓ replay BLOCKED (nonce)
 
@@ -271,9 +278,9 @@ allowance(wallet, SwapRouter) afterwards: 0
   "amountIn": "5",
   "tokenIn": "WBNB",
   "tokenOut": "USDT",
-  "route": "V3 0.01%",
-  "quotedOut": "2216.691432764977170399",
-  "minAmountOut": "2205.607975601152284547",
+  "route": "Uniswap V3 0.05%",
+  "quotedOut": "2209.986759432486312721",
+  "minAmountOut": "2198.936825635323881157",
   "realizedOut": null,
   "txHash": null,
   "reasons": "amountIn 5 WBNB exceeds the per-trade cap of 2 WBNB"
@@ -288,10 +295,10 @@ allowance(wallet, SwapRouter) afterwards: 0
   "tokenOut": "USDT",
   "route": null,
   "quotedOut": null,
-  "minAmountOut": "441.165381272873135323",
+  "minAmountOut": "440.071944756559291492",
   "realizedOut": null,
   "txHash": null,
-  "reasons": "signature does not match this intent: recovered 0x779e4dd5012B381E80BF553903594A3B68330062, expected 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (a field was changed after signing, or another key signed it)"
+  "reasons": "signature does not match this intent: recovered 0x67b5e8f0F5fCB68baF623f1897023B1a1D114593, expected 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (a field was changed after signing, or another key signed it)"
 }
 ✓ tampered intent BLOCKED (signature)
 
@@ -300,7 +307,7 @@ allowance(wallet, SwapRouter) afterwards: 0
   "risk": "HIGH",
   "reasons": [
     "unlimited amount (1461501637330902918203684832716283019655932542975)",
-    "spender 0xDeaDbeefdEAdbeefdEadbEEFdeadbeEFdEaDbeeF is not a known PancakeSwap router",
+    "spender 0xDeaDbeefdEAdbeefdEadbEEFdeadbeEFdEaDbeeF is not one of the wallet's DEX routers (PancakeSwap V3, PancakeSwap V2, Uniswap V3, Uniswap V2)",
     "PermitSingle grants token spending rights by signature; there is no on-chain approval to review",
     "expiration is more than 30 days away (expires never)",
     "sigDeadline is more than 30 days away (expires never)"
@@ -311,31 +318,31 @@ allowance(wallet, SwapRouter) afterwards: 0
 == 11. Transfers indexed from chain logs (/api/wallet/transfers)
 [
   {
-    "txHash": "0x39d712a68c7a5c1f24e05bce190ec275c240ec7dadce3a2827faf7a79c66e1eb",
+    "txHash": "0x54ce1cfd48ca87efbe67956914e82fb44b79f717e75cad074a22d288d821e2b3",
     "logIndex": 1,
-    "blockNumber": 140129765,
+    "blockNumber": 140146482,
     "token": "WBNB",
     "fromAddr": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
-    "toAddr": "0x172fcD41E0913e95784454622d1c3724f546f849",
+    "toAddr": "0x47a90A2d92A8367A91EfA1906bFc8c1E05bf10c4",
     "amount": "1"
   },
   {
-    "txHash": "0x39d712a68c7a5c1f24e05bce190ec275c240ec7dadce3a2827faf7a79c66e1eb",
+    "txHash": "0x54ce1cfd48ca87efbe67956914e82fb44b79f717e75cad074a22d288d821e2b3",
     "logIndex": 0,
-    "blockNumber": 140129765,
+    "blockNumber": 140146482,
     "token": "USDT",
-    "fromAddr": "0x172fcD41E0913e95784454622d1c3724f546f849",
+    "fromAddr": "0x47a90A2d92A8367A91EfA1906bFc8c1E05bf10c4",
     "toAddr": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
-    "amount": "443.404299087020659387"
+    "amount": "442.806250021951879881"
   }
 ]
-✓ swap transfers indexed after 1s
+✓ swap transfers indexed after 3s
 
 == 12. Balances after
 {
-  "BNB": "9996.999744443",
-  "WBNB": "2",
-  "USDT": "443.404299087020659387",
+  "BNB": "9796.99838454",
+  "WBNB": "82",
+  "USDT": "53535.002398644822587154",
   "USDC": "0",
   "BUSD": "0",
   "CAKE": "0"
