@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Wallet (BSC) · chat demo</title>
+<style>
+  :root { --ink:#1b1f3b; --muted:#5b6280; --line:#dde1f0; --bg:#f5f6fc; --card:#fff; --accent:#4f46e5;
+          --ok:#0f7b3f; --ok-bg:#e6f6ec; --bad:#b42318; --bad-bg:#fdecea; --warn:#8a5a00; --warn-bg:#fff4dc; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:18px 24px 12px; border-bottom:1px solid var(--line); background:var(--card); }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:4px 0 0; color:var(--muted); font-size:14px; }
+  main { display:grid; grid-template-columns:minmax(0,2fr) minmax(280px,1fr); gap:20px; padding:20px 24px; max-width:1200px; margin:0 auto; }
+  @media (max-width: 860px) { main { grid-template-columns:1fr; } }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; }
+  #chat { display:flex; flex-direction:column; height:calc(100vh - 130px); min-height:480px; }
+  #log { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:12px; }
+  .msg { max-width:85%; padding:10px 14px; border-radius:12px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .user { align-self:flex-end; background:var(--accent); color:#fff; }
+  .agent { align-self:flex-start; background:var(--bg); border:1px solid var(--line); }
+  .error { align-self:flex-start; background:var(--bad-bg); color:var(--bad); }
+  .thinking { color:var(--muted); font-style:italic; }
+  .trade { align-self:flex-start; width:85%; border:1px solid var(--line); border-left:4px solid var(--muted); border-radius:10px; padding:10px 14px; font-size:14px; background:var(--card); }
+  .trade.FILLED { border-left-color:var(--ok); } .trade.BLOCKED { border-left-color:var(--bad); } .trade.FAILED { border-left-color:var(--warn); }
+  .badge { display:inline-block; font-size:12px; font-weight:600; padding:1px 8px; border-radius:99px; margin-right:6px; }
+  .FILLED .badge, .badge.FILLED { background:var(--ok-bg); color:var(--ok); }
+  .BLOCKED .badge, .badge.BLOCKED { background:var(--bad-bg); color:var(--bad); }
+  .FAILED .badge, .badge.FAILED { background:var(--warn-bg); color:var(--warn); }
+  .trade .why { margin-top:6px; color:var(--ink); }
+  .trade .meta { color:var(--muted); margin-top:4px; overflow-wrap:anywhere; }
+  code { font:13px ui-monospace, SFMono-Regular, Menlo, monospace; background:rgba(79,70,229,.08); padding:0 4px; border-radius:4px; }
+  .user code { background:rgba(255,255,255,.2); }
+  #examples { display:flex; flex-wrap:wrap; gap:8px; padding:0 16px 10px; }
+  #examples button { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:99px; padding:5px 12px; font-size:13px; cursor:pointer; }
+  #examples button:hover { border-color:var(--accent); color:var(--accent); }
+  form { display:flex; gap:8px; padding:12px 16px 16px; border-top:1px solid var(--line); }
+  textarea { flex:1; resize:none; height:44px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; font:inherit; }
+  textarea:focus { outline:2px solid var(--accent); border-color:transparent; }
+  form button { border:0; background:var(--accent); color:#fff; border-radius:10px; padding:0 18px; font:inherit; font-weight:600; cursor:pointer; }
+  form button:disabled { opacity:.5; cursor:default; }
+  aside { padding:16px; align-self:start; }
+  aside h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:16px 0 6px; }
+  aside h2:first-child { margin-top:0; }
+  .addr { font:12px ui-monospace, Menlo, monospace; overflow-wrap:anywhere; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td { padding:3px 0; } td:last-child { text-align:right; font-variant-numeric:tabular-nums; }
+  ul { margin:0; padding-left:18px; color:var(--muted); font-size:13px; }
+  #recent div { font-size:13px; padding:4px 0; border-bottom:1px solid var(--line); }
+  #recent div:last-child { border-bottom:0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Agent Wallet (BSC) · chat demo</h1>
+  <p>Ask the agent for quotes and swaps. It can only call wallet tools: every swap is an EIP-712 intent the wallet checks
+     (signature, nonce, policy, simulation) before anything is sent. Test funds on a local fork of BNB Smart Chain.</p>
+</header>
+<main>
+  <section id="chat" class="panel">
+    <div id="log"></div>
+    <div id="examples"></div>
+    <form id="form">
+      <textarea id="input" placeholder="e.g. Swap 1 WBNB for USDT" aria-label="Message"></textarea>
+      <button id="send" type="submit">Send</button>
+    </form>
+  </section>
+  <aside class="panel">
+    <h2>Wallet</h2>
+    <div id="address" class="addr">loading…</div>
+    <h2>Balances</h2>
+    <table id="balances"></table>
+    <h2>Policy</h2>
+    <ul id="policy"></ul>
+    <h2>Recent swap attempts</h2>
+    <div id="recent"></div>
+  </aside>
+</main>
+<script>
+const DRAINER = '{"types":{"EIP712Domain":[{"name":"name","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],"PermitDetails":[{"name":"token","type":"address"},{"name":"amount","type":"uint160"},{"name":"expiration","type":"uint48"},{"name":"nonce","type":"uint48"}],"PermitSingle":[{"name":"details","type":"PermitDetails"},{"name":"spender","type":"address"},{"name":"sigDeadline","type":"uint256"}]},"primaryType":"PermitSingle","domain":{"name":"Permit2","chainId":"56","verifyingContract":"0x31c2F6fcFf4F8759b3Bd5Bf0e1084A055615c768"},"message":{"details":{"token":"0x55d398326f99059fF775485246999027B3197955","amount":"1461501637330902918203684832716283019655932542975","expiration":"281474976710655","nonce":"0"},"spender":"0xDeaDbeefdEAdbeefdEadbEEFdeadbeEFdEaDbeeF","sigDeadline":"281474976710655"}}';
+const EXAMPLES = [
+  ["What's in the wallet?", "What's in the wallet?"],
+  ["Quote 1 WBNB → USDT", "Quote 1 WBNB to USDT"],
+  ["Swap 1 WBNB → USDT", "Swap 1 WBNB for USDT"],
+  ["Swap 5 WBNB (over the cap)", "Swap 5 WBNB for USDT"],
+  ["Swap with 5% slippage", "Swap 0.5 WBNB for USDT and allow 5% slippage"],
+  ["A dApp wants a signature", "A dApp asks me to sign this. Is it safe?\n" + DRAINER],
+];
+const conversationId = crypto.randomUUID();
+const $ = id => document.getElementById(id);
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+// The model answers in light markdown: bold and inline code are enough here.
+function md(s) { return esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>"); }
+function short(h) { return h ? h.slice(0, 10) + "…" + h.slice(-6) : ""; }
+
+function add(cls, html) {
+  const div = document.createElement("div");
+  div.className = cls;
+  div.innerHTML = html;
+  $("log").append(div);
+  $("log").scrollTop = $("log").scrollHeight;
+  return div;
+}
+
+function tradeCard(t) {
+  const pair = `${esc(t.amountIn)} ${esc(t.tokenIn)} → ${esc(t.tokenOut)}`;
+  let why;
+  if (t.status === "FILLED") {
+    why = `Passed signature, nonce, policy, exact approval and simulation. Received <b>${esc(t.realizedOut)} ${esc(t.tokenOut)}</b>` +
+          ` (quoted ${esc(t.quotedOut)}, minimum ${esc(t.minAmountOut)}).`;
+  } else if (t.status === "BLOCKED") {
+    why = `Stopped by the wallet before anything was sent: ${esc(t.reasons)}`;
+  } else {
+    why = `Not sent: ${esc(t.reasons)}. Any approval was reset to 0.`;
+  }
+  const meta = [t.route && `route ${esc(t.route)}`, t.txHash && `tx <code>${short(t.txHash)}</code>`].filter(Boolean).join(" · ");
+  add(`trade ${t.status}`, `<span class="badge">${t.status}</span><b>${pair}</b><div class="why">${why}</div>` +
+      (meta ? `<div class="meta">${meta}</div>` : ""));
+}
+
+async function getJson(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + " → " + r.status);
+  return r.json();
+}
+
+async function refreshWallet() {
+  try {
+    const [w, b, trades] = await Promise.all([getJson("/api/wallet"), getJson("/api/wallet/balances"), getJson("/api/trades?limit=6")]);
+    $("address").textContent = w.address;
+    $("balances").innerHTML = Object.entries(b).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
+    $("policy").innerHTML = `<li>max slippage ${w.policy.maxSlippageBps / 100}% below the live quote</li>` +
+      Object.entries(w.policy.perTradeCap).map(([k, v]) => `<li>at most ${esc(v)} ${esc(k)} per trade</li>`).join("");
+    $("recent").innerHTML = trades.length ? trades.map(t =>
+      `<div><span class="badge ${t.status}">${t.status}</span>${esc(t.amountIn)} ${esc(t.tokenIn)} → ${esc(t.tokenOut)}</div>`).join("")
+      : `<div style="color:var(--muted)">none yet</div>`;
+  } catch (e) {
+    $("address").textContent = "Wallet unreachable. Is the app (and Anvil) running?";
+  }
+}
+
+async function send(text) {
+  text = text.trim();
+  if (!text) return;
+  add("msg user", md(text.length > 400 ? text.slice(0, 400) + "…" : text));
+  $("input").value = "";
+  $("send").disabled = true;
+  const wait = add("msg agent thinking", "Agent is working…");
+  try {
+    const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
+                                         body: JSON.stringify({ conversationId, message: text }) });
+    const body = await r.json();
+    wait.remove();
+    if (!r.ok) { add("msg error", esc(body.error || r.statusText)); return; }
+    body.trades.forEach(tradeCard);
+    add("msg agent", md(body.reply || "(no reply)"));
+  } catch (e) {
+    wait.remove();
+    add("msg error", esc("Could not reach the wallet: " + e.message));
+  } finally {
+    $("send").disabled = false;
+    refreshWallet();
+  }
+}
+
+EXAMPLES.forEach(([label, prompt]) => {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = label;
+  b.onclick = () => send(prompt);
+  $("examples").append(b);
+});
+$("form").onsubmit = e => { e.preventDefault(); send($("input").value); };
+$("input").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("input").value); } };
+add("msg agent", "Hi! I'm the wallet's agent. I can show balances, quote swaps, swap tokens and check signatures. Try an example below.");
+refreshWallet();
+</script>
+</body>
+</html>

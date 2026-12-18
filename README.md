@@ -44,6 +44,7 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
 | [`SignatureGuard`](src/main/java/com/agentwallet/SignatureGuard.java) | Permit / Permit2 / unknown typed-data risk |
 | [`TransferIndexer`](src/main/java/com/agentwallet/TransferIndexer.java) | Transfer log poller |
 | [`WalletTools`](src/main/java/com/agentwallet/WalletTools.java) | MCP tools |
+| [`ChatController`](src/main/java/com/agentwallet/ChatController.java) and [`index.html`](src/main/resources/static/index.html) | Chat demo: Gemini calling the same tools |
 
 ## How the wallet guard works
 
@@ -311,6 +312,29 @@ allowance(wallet, SwapRouter) afterwards: 0
 
 </details>
 
+## Chat demo
+
+A web page where anyone can chat with an AI agent that runs this wallet. The agent (Gemini, on Google's free tier) gets the same five tools as the MCP server and nothing else, so every swap it makes goes through the checks above. [`ChatController`](src/main/java/com/agentwallet/ChatController.java) runs the tool loop itself against Gemini's OpenAI-compatible endpoint: Gemini signs each tool call and needs that signature sent back, which Spring AI 1.0's OpenAI client drops. The page shows each attempt as FILLED or BLOCKED with the wallet's own reasons, next to the live balances and the policy.
+
+1. Get a free API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and put it in a `.env` file in the project folder (gitignored):
+
+   ```bash
+   echo 'GEMINI_API_KEY=YOUR_KEY' > .env
+   ```
+
+   An exported `GEMINI_API_KEY` or `GOOGLE_API_KEY` works too. The model defaults to `gemini-3.1-flash-lite`; set `GEMINI_MODEL` to use another.
+2. Start a fresh fork and the app (Quickstart steps 1 and 2). Run `rm -rf data` first if you want an empty trade history.
+3. Open `http://127.0.0.1:8080`, or share it with a public link:
+
+   ```bash
+   brew install cloudflared   # once
+   ./demo/chat-demo.sh        # tops the wallet up to 10 WBNB, then prints an https://...trycloudflare.com link
+   ```
+
+   The link works while the script runs; Ctrl-C closes it. Start Anvil within the hour before the demo, because the fork RPC keeps about an hour of state.
+
+Things to try: "Swap 1 WBNB for USDT" (FILLED), "Swap 5 WBNB for USDT" (BLOCKED by the per-trade cap), "Swap 0.5 WBNB with 5% slippage" (BLOCKED by the slippage policy), and pasting `demo/permit2-drainer.json` (HIGH risk). The page has buttons for each.
+
 ## REST API
 
 | Method | Path | Purpose |
@@ -323,6 +347,7 @@ allowance(wallet, SwapRouter) afterwards: 0
 | POST | `/api/intents/execute` `{intent, signature}` | Run the checks above, then swap |
 | GET | `/api/trades` | Audit log: FILLED, BLOCKED and FAILED attempts |
 | POST | `/api/signatures/check` (raw EIP-712 JSON) | `LOW` / `MEDIUM` / `HIGH` with reasons |
+| POST | `/api/chat` `{conversationId, message}` | Chat demo: the agent's reply and the swap attempts it made |
 
 Large integers in an intent are JSON strings, so no client rounds them through a double.
 
@@ -400,7 +425,8 @@ CI runs `mvn -B test` on every push.
 - **SignatureGuard knows only the Permit / Permit2 family and its own intents.** Any other typed data is MEDIUM ("unrecognised"). It does not decode `personal_sign`, Seaport orders or `setApprovalForAll` transactions.
 - **The transfer indexer's cursor is in memory and starts at the chain head on boot.** Transfers made while the service is down are not backfilled, and native BNB transfers are not indexed.
 - **One wallet, and sends are serialised by a single lock.**
-- **No authentication on REST or MCP.** The server binds to `127.0.0.1`; keep it there.
+- **No authentication on REST, MCP or chat.** The server binds to `127.0.0.1`. `demo/chat-demo.sh` deliberately opens it to the internet through a tunnel for the chat demo: fork only, test funds, and anyone with the link can use your free-tier model quota while it is open.
+- **The chat demo shares one wallet.** Everyone with the link sees the same balances and trades. Chats go to Google under the Gemini free-tier terms, and its rate limits apply.
 
 ## License
 
