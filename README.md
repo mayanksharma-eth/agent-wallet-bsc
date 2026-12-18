@@ -9,6 +9,8 @@ An LLM that can call `swap` can also be talked into a bad trade, an unlimited ap
 This service sits between the agent and the chain. The agent signs an EIP-712 intent, and the wallet executes only what the signature, the nonce, the policy and an on-chain simulation all allow.
 It exposes the same guarded path over REST and as MCP tools, so Claude or any other MCP client can trade without raw transaction power.
 
+## Architecture
+
 <img width="1752" height="897" alt="image" src="https://github.com/user-attachments/assets/deda4f56-dc61-4819-9717-c98b3cbe8550" />
 
 ```
