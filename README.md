@@ -9,28 +9,8 @@ An LLM that can call `swap` can also be talked into a bad trade, an unlimited ap
 This service sits between the agent and the chain. The agent signs an EIP-712 intent, and the wallet executes only what the signature, the nonce, the policy and an on-chain simulation all allow.
 It exposes the same guarded path over REST and as MCP tools, so Claude or any other MCP client can trade without raw transaction power.
 
-## Architecture
+<img width="1752" height="897" alt="image" src="https://github.com/user-attachments/assets/deda4f56-dc61-4819-9717-c98b3cbe8550" />
 
-```
-   AI agent (Claude Desktop / Code, any MCP client)        scripts, curl
-                │ MCP over SSE  /sse                             │ REST  /api
-                ▼                                                ▼
- ┌──────────────────────────────── Agent Wallet (Spring Boot) ────────────────────────────────┐
- │  WalletTools (5 @Tool methods)                      WalletController                       │
- │              └──────────────────────┬──────────────────────┘                               │
- │                               WalletService                                                │
- │  sign     live quote ─► SwapIntent{tokenIn, tokenOut, amountIn, minAmountOut, nonce,       │
- │           deadline} ─► IntentSigner (EIP-712, domain AgentWallet/1/56)                     │
- │  execute  ① recover signer == wallet   ② PolicyEngine   ③ burn nonce (H2 primary key)      │
- │           ④ approve exactly amountIn   ⑤ eth_call the exact calldata   ⑥ sign + send       │
- │                                                                                            │
- │  SignatureGuard   risk-scores EIP-712 payloads before the agent signs them                 │
- │  TransferIndexer  ERC-20 Transfer logs ─► H2 (MERGE INTO … KEY), polled every 3s           │
- └──────────────────────────────────────────┬─────────────────────────────────────────────────┘
-                                            │ web3j JSON-RPC
-                                            ▼
-          BSC, chain 56 (Anvil fork): PancakeSwap V2 Router · V3 QuoterV2 · V3 SwapRouter
-```
 
 | File | Role |
 |---|---|
