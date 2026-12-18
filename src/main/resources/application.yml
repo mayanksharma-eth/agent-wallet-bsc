@@ -1,0 +1,49 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: agent-wallet-bsc
+  datasource:
+    url: jdbc:h2:file:./data/agentwallet
+    username: sa
+    password: ""
+  sql:
+    init:
+      mode: always
+  ai:
+    mcp:
+      server:
+        name: agent-wallet-bsc
+        version: 0.1.0
+        type: SYNC
+        sse-endpoint: /sse
+        sse-message-endpoint: /mcp/message
+
+# Addresses are quoted on purpose: unquoted 0x... values are parsed by YAML as hex integers.
+# All verified on a BSC fork (bytecode, router -> factory/WBNB wiring, token symbol/decimals)
+# and against https://developer.pancakeswap.finance/contracts. See README "Verified addresses".
+wallet:
+  rpc-url: ${RPC_URL:http://127.0.0.1:8545}
+  chain-id: 56
+  # Anvil account #0. A publicly known test key: fork only, never mainnet.
+  private-key: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+  pancake:
+    v2-router: "0x10ED43C718714eb63d5aA57B78B54704E256024E"
+    v3-quoter: "0xB048Bbc1Ee6b733FFfCFb9e9CeF7375518e25997"   # QuoterV2
+    v3-router: "0x1b81D678ffb9C0263b24A97847620C99d213eB14"   # SwapRouter (v3), exactInputSingle has deadline
+    v3-fees: [100, 500, 2500, 10000]
+  tokens:
+    WBNB: { address: "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c", decimals: 18 }
+    USDT: { address: "0x55d398326f99059fF775485246999027B3197955", decimals: 18 }
+    USDC: { address: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d", decimals: 18 }
+    BUSD: { address: "0xe9e7CEA3DedcA5984780Bafc599bD69ADd087D56", decimals: 18 }
+    CAKE: { address: "0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82", decimals: 18 }
+  policy:
+    max-slippage-bps: 100        # minAmountOut may sit at most 1% below the live quote
+    per-trade-cap:               # tokenIn units; a token without a cap cannot be sold
+      WBNB: 2
+      USDT: 1000
+      USDC: 1000
+      BUSD: 1000
+      CAKE: 500
