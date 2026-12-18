@@ -8,6 +8,7 @@ import java.security.SecureRandom;
 import java.security.SignatureException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -65,7 +66,7 @@ public class WalletService {
         Token in = require(tokenIn), out = require(tokenOut);
         BigInteger amountIn = in.toRaw(amount);
         List<Quote> quotes = pancake.quotes(in.address(), out.address(), amountIn);
-        Quote best = quotes.stream().max((a, b) -> a.amountOut().compareTo(b.amountOut()))
+        Quote best = quotes.stream().max(Comparator.comparing(Quote::amountOut))
                 .orElseThrow(() -> new IllegalArgumentException("no PancakeSwap V2/V3 single-hop route for this pair"));
         var routes = new LinkedHashMap<String, String>();
         quotes.forEach(q -> routes.put(q.route(), out.format(q.amountOut())));
