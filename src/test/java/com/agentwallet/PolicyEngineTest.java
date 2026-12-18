@@ -1,0 +1,53 @@
+package com.agentwallet;
+
+import static com.agentwallet.TestProps.ONE;
+import static com.agentwallet.TestProps.USDT;
+import static com.agentwallet.TestProps.WBNB;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.math.BigInteger;
+import org.junit.jupiter.api.Test;
+
+class PolicyEngineTest {
+
+    private static final long NOW = 1_800_000_000L;
+    private static final BigInteger QUOTE = new BigInteger("433").multiply(ONE);
+    /** 0.5% under the quote: inside the 1% policy limit. */
+    private static final BigInteger MIN_OUT = QUOTE.multiply(BigInteger.valueOf(9950)).divide(BigInteger.valueOf(10_000));
+
+    private final PolicyEngine policy = new PolicyEngine(TestProps.props());
+
+    private static SwapIntent intent(BigInteger amountIn, BigInteger minOut, long deadline) {
+        return new SwapIntent(WBNB, USDT, amountIn, minOut, BigInteger.valueOf(7), deadline);
+    }
+
+    @Test
+    void allowsAnIntentWithinPolicy() {
+        assertThat(policy.check(intent(ONE, MIN_OUT, NOW + 300), QUOTE, NOW, false)).isEmpty();
+    }
+
+    @Test
+    void blocksAmountOverThePerTradeCap() {
+        assertThat(policy.check(intent(ONE.multiply(BigInteger.valueOf(5)), MIN_OUT, NOW + 300), QUOTE, NOW, false))
+                .containsExactly("amountIn 5 WBNB exceeds the per-trade cap of 2 WBNB");
+    }
+
+    @Test
+    void blocksAnExpiredDeadline() {
+        assertThat(policy.check(intent(ONE, MIN_OUT, NOW - 60), QUOTE, NOW, false))
+                .containsExactly("intent expired 60s ago");
+    }
+
+    @Test
+    void blocksTooMuchSlippage() {
+        BigInteger fivePercentUnder = QUOTE.multiply(BigInteger.valueOf(95)).divide(BigInteger.valueOf(100));
+        assertThat(policy.check(intent(ONE, fivePercentUnder, NOW + 300), QUOTE, NOW, false))
+                .containsExactly("minAmountOut allows 5.00% slippage below the current quote; policy max is 1.00%");
+    }
+
+    @Test
+    void blocksAReplayedNonce() {
+        assertThat(policy.check(intent(ONE, MIN_OUT, NOW + 300), QUOTE, NOW, true))
+                .containsExactly("nonce 7 was already used (replay)");
+    }
+}
