@@ -35,11 +35,11 @@
   #examples { display:flex; flex-wrap:wrap; gap:8px; padding:0 16px 10px; }
   #examples button { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:99px; padding:5px 12px; font-size:13px; cursor:pointer; }
   #examples button:hover { border-color:var(--accent); color:var(--accent); }
-  form { display:flex; gap:8px; padding:12px 16px 16px; border-top:1px solid var(--line); }
+  #form { display:flex; gap:8px; padding:12px 16px 16px; border-top:1px solid var(--line); }
   textarea { flex:1; resize:none; height:44px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; font:inherit; }
   textarea:focus { outline:2px solid var(--accent); border-color:transparent; }
-  form button { border:0; background:var(--accent); color:#fff; border-radius:10px; padding:0 18px; font:inherit; font-weight:600; cursor:pointer; }
-  form button:disabled { opacity:.5; cursor:default; }
+  #form button { border:0; background:var(--accent); color:#fff; border-radius:10px; padding:0 18px; font:inherit; font-weight:600; cursor:pointer; }
+  #form button:disabled { opacity:.5; cursor:default; }
   aside { padding:16px; align-self:start; }
   aside h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:16px 0 6px; }
   aside h2:first-child { margin-top:0; }
@@ -48,6 +48,11 @@
   td { padding:3px 0; } td:last-child { text-align:right; font-variant-numeric:tabular-nums; }
   ul { margin:0; padding-left:18px; color:var(--muted); font-size:13px; }
   #recent div { font-size:13px; padding:4px 0; border-bottom:1px solid var(--line); }
+  .prow { display:flex; justify-content:space-between; align-items:center; font-size:14px; padding:2px 0; }
+  .prow input { width:96px; text-align:right; padding:3px 6px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  #policyForm button { margin-top:8px; border:1px solid var(--accent); background:var(--card); color:var(--accent); border-radius:8px; padding:4px 12px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; }
+  #policyMsg { font-size:13px; margin-left:6px; }
+  .note { color:var(--muted); font-size:12px; margin:6px 0 0; }
   #recent div:last-child { border-bottom:0; }
 </style>
 </head>
@@ -72,7 +77,12 @@
     <h2>Balances</h2>
     <table id="balances"></table>
     <h2>Policy</h2>
-    <ul id="policy"></ul>
+    <form id="policyForm">
+      <div class="prow"><label for="slip">Max slippage (%)</label><input id="slip" type="number" min="0" max="100" step="0.01" required></div>
+      <div id="caps"></div>
+      <button type="submit">Save policy</button><span id="policyMsg"></span>
+    </form>
+    <p class="note">Set here by you, never by the agent: it has no tool that changes the policy. Changes last until the app restarts.</p>
     <h2>Recent swap attempts</h2>
     <div id="recent"></div>
   </aside>
@@ -131,8 +141,6 @@ async function refreshWallet() {
     const [w, b, trades] = await Promise.all([getJson("/api/wallet"), getJson("/api/wallet/balances"), getJson("/api/trades?limit=6")]);
     $("address").textContent = w.address;
     $("balances").innerHTML = Object.entries(b).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
-    $("policy").innerHTML = `<li>max slippage ${w.policy.maxSlippageBps / 100}% below the live quote</li>` +
-      Object.entries(w.policy.perTradeCap).map(([k, v]) => `<li>at most ${esc(v)} ${esc(k)} per trade</li>`).join("");
     $("recent").innerHTML = trades.length ? trades.map(t =>
       `<div><span class="badge ${t.status}">${t.status}</span>${esc(t.amountIn)} ${esc(t.tokenIn)} → ${esc(t.tokenOut)}</div>`).join("")
       : `<div style="color:var(--muted)">none yet</div>`;
@@ -140,6 +148,29 @@ async function refreshWallet() {
     $("address").textContent = "Wallet unreachable. Is the app (and Anvil) running?";
   }
 }
+
+// Filled on load and after a save only, so a refresh never overwrites what someone is typing.
+async function loadPolicy() {
+  try {
+    const p = (await getJson("/api/wallet")).policy;
+    $("slip").value = p.maxSlippageBps / 100;
+    $("caps").innerHTML = Object.entries(p.perTradeCap).map(([k, v]) =>
+      `<div class="prow"><label for="cap-${esc(k)}">Max ${esc(k)} per trade</label>` +
+      `<input id="cap-${esc(k)}" data-token="${esc(k)}" type="number" min="0" step="any" value="${esc(v)}" required></div>`).join("");
+  } catch (e) { /* refreshWallet already reports an unreachable wallet */ }
+}
+
+$("policyForm").onsubmit = async e => {
+  e.preventDefault();
+  const perTradeCap = {};
+  document.querySelectorAll("#caps input").forEach(i => perTradeCap[i.dataset.token] = i.value);
+  const body = { maxSlippageBps: Math.round(parseFloat($("slip").value) * 100), perTradeCap };
+  const r = await fetch("/api/wallet/policy", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const out = await r.json().catch(() => ({}));
+  $("policyMsg").textContent = r.ok ? "Saved. The next swap uses it." : (out.error || "Could not save");
+  $("policyMsg").style.color = r.ok ? "var(--ok)" : "var(--bad)";
+  if (r.ok) loadPolicy();
+};
 
 async function send(text) {
   text = text.trim();
@@ -174,6 +205,7 @@ EXAMPLES.forEach(([label, prompt]) => {
 });
 $("form").onsubmit = e => { e.preventDefault(); send($("input").value); };
 $("input").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("input").value); } };
+loadPolicy();
 add("msg agent", "Hi! I'm the wallet's agent. I can show balances, quote swaps, swap tokens and check signatures. Try an example below.");
 refreshWallet();
 </script>

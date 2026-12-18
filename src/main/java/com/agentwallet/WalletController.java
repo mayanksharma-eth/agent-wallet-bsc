@@ -3,6 +3,7 @@ package com.agentwallet;
 import com.agentwallet.SignatureGuard.Verdict;
 import com.agentwallet.Store.Trade;
 import com.agentwallet.Store.Transfer;
+import com.agentwallet.WalletProperties.Policy;
 import com.agentwallet.WalletService.QuoteView;
 import com.agentwallet.WalletService.SignedIntent;
 import java.util.List;
@@ -11,6 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -29,18 +31,27 @@ public class WalletController {
     private final Store store;
     private final Chain chain;
     private final WalletProperties props;
+    private final PolicyEngine policy;
 
-    public WalletController(WalletService wallet, SignatureGuard guard, Store store, Chain chain, WalletProperties props) {
+    public WalletController(WalletService wallet, SignatureGuard guard, Store store, Chain chain, WalletProperties props,
+                            PolicyEngine policy) {
         this.wallet = wallet;
         this.guard = guard;
         this.store = store;
         this.chain = chain;
         this.props = props;
+        this.policy = policy;
     }
 
     @GetMapping("/wallet")
     public Map<String, Object> info() {
-        return Map.of("address", chain.wallet(), "chainId", props.chainId(), "policy", props.policy());
+        return Map.of("address", chain.wallet(), "chainId", props.chainId(), "policy", policy.policy());
+    }
+
+    /** The owner's control: replaces the live policy until restart. Deliberately not one of the agent's tools. */
+    @PutMapping("/wallet/policy")
+    public Policy updatePolicy(@RequestBody Policy p) {
+        return policy.update(p);
     }
 
     @GetMapping("/wallet/balances")

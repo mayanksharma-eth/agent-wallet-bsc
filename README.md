@@ -316,6 +316,8 @@ allowance(wallet, SwapRouter) afterwards: 0
 
 A web page where anyone can chat with an AI agent that runs this wallet. The agent (Gemini, on Google's free tier) gets the same five tools as the MCP server and nothing else, so every swap it makes goes through the checks above. [`ChatController`](src/main/java/com/agentwallet/ChatController.java) runs the tool loop itself against Gemini's OpenAI-compatible endpoint: Gemini signs each tool call and needs that signature sent back, which Spring AI 1.0's OpenAI client drops. The page shows each attempt as FILLED or BLOCKED with the wallet's own reasons, next to the live balances and the policy.
 
+The Policy panel on the page edits the live policy: the max slippage and each token's per-trade cap. A change applies to the next swap and lasts until the app restarts; `wallet.policy` in `application.yml` sets the starting values. The agent cannot change it: it has no tool for that, and the endpoint is only on the REST side.
+
 1. Get a free API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and put it in a `.env` file in the project folder (gitignored):
 
    ```bash
@@ -340,6 +342,7 @@ Things to try: "Swap 1 WBNB for USDT" (FILLED), "Swap 5 WBNB for USDT" (BLOCKED 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/wallet` | Address, chain id, policy |
+| PUT | `/api/wallet/policy` `{maxSlippageBps, perTradeCap}` | Replace the live policy until restart (owner's control, not an agent tool) |
 | GET | `/api/wallet/balances` | BNB and allowlisted token balances |
 | GET | `/api/wallet/transfers` | Indexed ERC-20 transfers to and from the wallet |
 | GET | `/api/quote?tokenIn=WBNB&tokenOut=USDT&amount=1` | V2 and every V3 fee tier, plus the best route |
@@ -409,7 +412,7 @@ mvn -B test   # 10 tests, no Spring context, no network
 ```
 
 - **`IntentSignerTest`:** sign→recover roundtrip; a fixed vector from Foundry's `cast wallet sign --data`, which is an independent EIP-712 implementation; and each of the six fields tampered, each recovering a different address.
-- **`PolicyEngineTest`:** a clean intent passes; over cap, expired deadline, too much slippage and replayed nonce are each blocked with the exact reason.
+- **`PolicyEngineTest`:** a clean intent passes; over cap, expired deadline, too much slippage and replayed nonce are each blocked with the exact reason. A policy update raises the cap, and invalid updates (unknown token, negative cap, slippage over 100%) are rejected without changing it.
 - **`SignatureGuardTest`:** [`demo/permit2-drainer.json`](demo/permit2-drainer.json) is HIGH, and an AgentWallet SwapIntent is LOW.
 
 CI runs `mvn -B test` on every push.
@@ -426,7 +429,7 @@ CI runs `mvn -B test` on every push.
 - **The transfer indexer's cursor is in memory and starts at the chain head on boot.** Transfers made while the service is down are not backfilled, and native BNB transfers are not indexed.
 - **One wallet, and sends are serialised by a single lock.**
 - **No authentication on REST, MCP or chat.** The server binds to `127.0.0.1`. `demo/chat-demo.sh` deliberately opens it to the internet through a tunnel for the chat demo: fork only, test funds, and anyone with the link can use your free-tier model quota while it is open.
-- **The chat demo shares one wallet.** Everyone with the link sees the same balances and trades. Chats go to Google under the Gemini free-tier terms, and its rate limits apply.
+- **The chat demo shares one wallet.** Everyone with the link sees the same balances and trades, and can edit the live policy. Chats go to Google under the Gemini free-tier terms, and its rate limits apply.
 
 ## License
 

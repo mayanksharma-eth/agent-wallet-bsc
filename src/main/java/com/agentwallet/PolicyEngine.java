@@ -1,9 +1,14 @@
 package com.agentwallet;
 
+import com.agentwallet.WalletProperties.Policy;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /** Pure policy checks. Every reason is a sentence a human can act on. */
@@ -11,11 +16,37 @@ import org.springframework.stereotype.Component;
 public class PolicyEngine {
 
     private static final BigInteger BPS = BigInteger.valueOf(10_000);
+    private static final Logger log = LoggerFactory.getLogger(PolicyEngine.class);
 
     private final WalletProperties props;
+    /** Starts from config. The owner can replace it at runtime (PUT /api/wallet/policy); the agent's tools cannot. */
+    private volatile Policy current;
 
     public PolicyEngine(WalletProperties props) {
         this.props = props;
+        this.current = props.policy();
+    }
+
+    public Policy policy() {
+        return current;
+    }
+
+    /** Replaces the live policy after validating it. In memory only: a restart goes back to the config values. */
+    public Policy update(Policy p) {
+        if (p == null || p.perTradeCap() == null) throw new IllegalArgumentException("maxSlippageBps and perTradeCap are required");
+        if (p.maxSlippageBps() < 0 || p.maxSlippageBps() > 10_000) {
+            throw new IllegalArgumentException("maxSlippageBps must be between 0 and 10000");
+        }
+        var caps = new LinkedHashMap<String, BigDecimal>();
+        p.perTradeCap().forEach((token, cap) -> {
+            String symbol = props.symbol(token);
+            if (symbol == null) throw new IllegalArgumentException(token + " is not on the token allowlist");
+            if (cap == null || cap.signum() < 0) throw new IllegalArgumentException("the cap for " + symbol + " must be zero or more");
+            caps.put(symbol, cap);
+        });
+        current = new Policy(p.maxSlippageBps(), Collections.unmodifiableMap(caps));
+        log.info("policy changed: {}", current);
+        return current;
     }
 
     /**
@@ -26,6 +57,7 @@ public class PolicyEngine {
      */
     public List<String> check(SwapIntent intent, BigInteger quotedOut, long now, boolean nonceUsed) {
         var reasons = new ArrayList<String>();
+        Policy policy = current;
         String in = props.symbol(intent.tokenIn());
         String out = props.symbol(intent.tokenOut());
 
@@ -38,7 +70,7 @@ public class PolicyEngine {
         if (intent.amountIn().signum() == 0) reasons.add("amountIn is zero");
 
         if (in != null) {
-            BigDecimal cap = props.policy().perTradeCap().get(in);
+            BigDecimal cap = policy.perTradeCap().get(in);
             BigDecimal amount = props.tokens().get(in).toDecimal(intent.amountIn()).stripTrailingZeros();
             if (cap == null) {
                 reasons.add("no per-trade cap is configured for " + in + ", so it cannot be sold");
@@ -50,7 +82,7 @@ public class PolicyEngine {
 
         if (quotedOut != null && quotedOut.signum() > 0) {
             BigInteger slippageBps = quotedOut.subtract(intent.minAmountOut()).multiply(BPS).divide(quotedOut);
-            int max = props.policy().maxSlippageBps();
+            int max = policy.maxSlippageBps();
             if (slippageBps.compareTo(BigInteger.valueOf(max)) > 0) {
                 reasons.add("minAmountOut allows %s%% slippage below the current quote; policy max is %s%%"
                         .formatted(percent(slippageBps.longValue()), percent(max)));

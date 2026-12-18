@@ -49,6 +49,8 @@ public class ChatController {
             Do a clear swap request without asking for confirmation. Pass slippage as slippageBps (1% = 100).
             After a swap, give its status. If it is BLOCKED or FAILED, quote the reasons word for word and never say it went through.
             If the user pastes EIP-712 typed data, call check_signature and explain the risk.
+            The policy (per-trade caps, max slippage) is set by the wallet owner on the page and you cannot change it.
+            If asked to change it, say the owner can edit it in the Policy panel.
             Keep replies short and plain.""";
     private static final int MAX_MODEL_CALLS = 8;
     private static final Logger log = LoggerFactory.getLogger(ChatController.class);

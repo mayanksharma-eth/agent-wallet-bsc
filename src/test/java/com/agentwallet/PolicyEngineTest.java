@@ -4,8 +4,12 @@ import static com.agentwallet.TestProps.ONE;
 import static com.agentwallet.TestProps.USDT;
 import static com.agentwallet.TestProps.WBNB;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.agentwallet.WalletProperties.Policy;
+import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class PolicyEngineTest {
@@ -49,5 +53,18 @@ class PolicyEngineTest {
     void blocksAReplayedNonce() {
         assertThat(policy.check(intent(ONE, MIN_OUT, NOW + 300), QUOTE, NOW, true))
                 .containsExactly("nonce 7 was already used (replay)");
+    }
+
+    @Test
+    void ownerCanRaiseTheCapButOnlyWithValidValues() {
+        policy.update(new Policy(100, Map.of("wbnb", new BigDecimal("10"), "USDT", new BigDecimal("1000"))));
+        assertThat(policy.check(intent(ONE.multiply(BigInteger.valueOf(5)), MIN_OUT, NOW + 300), QUOTE, NOW, false)).isEmpty();
+
+        assertThatThrownBy(() -> policy.update(new Policy(100, Map.of("DOGE", BigDecimal.ONE))))
+                .hasMessage("DOGE is not on the token allowlist");
+        assertThatThrownBy(() -> policy.update(new Policy(100, Map.of("WBNB", new BigDecimal("-1")))))
+                .hasMessage("the cap for WBNB must be zero or more");
+        assertThatThrownBy(() -> policy.update(new Policy(20_000, Map.of()))).hasMessage("maxSlippageBps must be between 0 and 10000");
+        assertThat(policy.policy().perTradeCap()).containsEntry("WBNB", new BigDecimal("10"));   // rejected edits change nothing
     }
 }
