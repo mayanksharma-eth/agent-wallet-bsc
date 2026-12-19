@@ -20,12 +20,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -69,13 +71,16 @@ public class ChatController {
     private final Store store;
     private final Map<String, ToolCallback> tools = new LinkedHashMap<>();
     private final ArrayNode toolSpecs;
+    private final int perMinute;
+    private final PerMinuteLimit limit;
     // ponytail: conversations live in memory for the life of the process; fine for a demo run, use a store if it ever isn't
     private final Map<String, List<JsonNode>> conversations = new ConcurrentHashMap<>();
 
     public ChatController(WalletTools walletTools, Store store, ObjectMapper json,
                           @Value("${chat.base-url}") String baseUrl,
                           @Value("${chat.api-key}") String apiKey,
-                          @Value("${chat.model}") String model) throws JsonProcessingException {
+                          @Value("${chat.model}") String model,
+                          @Value("${chat.per-minute:6}") int perMinute) throws JsonProcessingException {
         var http = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build());
         http.setReadTimeout(Duration.ofSeconds(45));   // an overloaded free-tier model can hang; fail with a message instead
         this.api = RestClient.builder().requestFactory(http).baseUrl(baseUrl)
@@ -84,6 +89,8 @@ public class ChatController {
         this.hasKey = !apiKey.isBlank();
         this.json = json;
         this.store = store;
+        this.perMinute = perMinute;
+        this.limit = new PerMinuteLimit(perMinute);
         this.toolSpecs = json.createArrayNode();
         for (ToolCallback tool : ToolCallbacks.from(walletTools)) {
             var d = tool.getToolDefinition();
@@ -101,9 +108,14 @@ public class ChatController {
      * tool_done (the agent's tool calls), step (wallet stages from {@link Progress}), then done {reply, trades} or error.
      */
     @PostMapping("/api/chat")
-    public ResponseEntity<StreamingResponseBody> chat(@RequestBody ChatRequest req) {
+    public ResponseEntity<StreamingResponseBody> chat(@RequestBody ChatRequest req, HttpServletRequest http) {
         if (req.message() == null || req.message().isBlank()) throw new IllegalArgumentException("message is empty");
         if (!hasKey) throw new IllegalStateException("no model API key: set GEMINI_API_KEY (free at https://aistudio.google.com/apikey)");
+        // the visitor's address: behind Caddy or cloudflared, server.forward-headers-strategy takes it from X-Forwarded-For
+        if (!limit.allow(http.getRemoteAddr(), System.currentTimeMillis())) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                    "this demo allows " + perMinute + " messages a minute per visitor; try again in a minute");
+        }
         List<JsonNode> history = conversations.computeIfAbsent(
                 req.conversationId() == null ? "default" : req.conversationId(), id -> new ArrayList<>());
         StreamingResponseBody body = out -> Progress.listen(
@@ -207,6 +219,11 @@ public class ChatController {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, String>> badRequest(IllegalArgumentException e) {
         return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Map<String, String>> status(ResponseStatusException e) {
+        return ResponseEntity.status(e.getStatusCode()).body(Map.of("error", String.valueOf(e.getReason())));
     }
 
     /** Model errors (bad key, free-tier rate limit) go back to the page instead of a stack trace. */

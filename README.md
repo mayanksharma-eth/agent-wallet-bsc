@@ -355,7 +355,7 @@ allowance(wallet, SwapRouter02) afterwards: 0
 
 A web page where anyone can chat with an AI agent that runs this wallet. The agent (Gemini, on Google's free tier) gets the same five tools as the MCP server and nothing else, so every swap it makes goes through the checks above. [`ChatController`](src/main/java/com/agentwallet/ChatController.java) runs the tool loop itself against Gemini's OpenAI-compatible endpoint: Gemini signs each tool call and needs that signature sent back, which Spring AI 1.0's OpenAI client drops. Each turn is drawn live. `/api/chat` streams Server-Sent Events as the agent thinks, calls a tool, and as each wallet stage runs: quote, sign, signature, policy, nonce, approve, simulate, send. For swaps and quotes, the page draws a 3D stage: the fork as a platform with the wallet, the Guard gate, the Solver and one card per DEX standing on it. The DEX cards light up with their best quotes. Then the solvers bid, and the DEXes in the winning plan rise with their share of the trade. A ghost coin makes each leg's dry run. Then one coin per leg travels to its pool and the output coin returns, using the amounts from the receipts' Transfer events. A blocked intent bounces off the closed gate, and a reverted dry run bursts at its DEX. Other turns get a flat path diagram (Agent → Wallet → Guard → DEXes → Anvil). Under either is a timeline with each stage's real data: every pool's quote, every solver's bid, the signed intent, each router call and its calldata, and each leg's block, gas and tx hash, with a copyable `cast run` command to trace it. Steps are played at a readable pace, and the durations shown are the server's. Every attempt ends as FILLED, PARTIAL, BLOCKED or FAILED with the wallet's own reasons, next to the live balances and the policy.
 
-The Policy panel on the page edits the live policy: the routing mode, the max slippage and each token's per-trade cap. A change applies to the next swap and lasts until the app restarts; `wallet.policy` in `application.yml` sets the starting values. The agent cannot change it: it has no tool for that, and the endpoint is only on the REST side.
+The Policy panel on the page edits the live policy: the routing mode, the max slippage and each token's per-trade cap. A change applies to the next swap and lasts until the app restarts; `wallet.policy` in `application.yml` sets the starting values. The agent cannot change it: it has no tool for that, and the endpoint is only on the REST side. With `OWNER_TOKEN` set, as on the public demo server, the panel also asks for the owner password.
 
 1. Get a free API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and put it in a `.env` file in the project folder (gitignored):
 
@@ -385,12 +385,36 @@ Things to try:
 
 The page has a button for each. To see a large split, raise the WBNB cap in the Policy panel and swap 250 WBNB.
 
+## Public demo (server)
+
+`docker-compose.yml` runs the chat demo around the clock on one small server, so visitors need nothing but a browser. It starts four containers, and only Caddy is reachable from the internet:
+
+| Container | What it does |
+|---|---|
+| `anvil` | The BSC fork (chain id 56), on the compose network only |
+| `app` | This service, with an H2 trade history on a volume |
+| `keeper` | [`deploy/keeper.sh`](deploy/keeper.sh): every `RESET_MINUTES` (default 45) it re-forks at the latest block with `anvil_reset`, tops the demo wallet up to 10 WBNB and warms the main pools. The free fork RPC keeps about an hour of state, and visitors always find a funded, clean wallet |
+| `caddy` | HTTPS on ports 80 and 443 for `DOMAIN`, with a Let's Encrypt certificate it fetches itself |
+
+Two settings exist for strangers:
+
+- **Owner password.** With `OWNER_TOKEN` set, `PUT /api/wallet/policy` needs it in the `X-Owner-Token` header. The Policy panel asks for it once per tab. Visitors can swap, but only you can change the caps.
+- **Chat limit.** Each visitor gets `CHAT_PER_MINUTE` messages a minute (default 6) to protect your Gemini free-tier quota. The visitor's address comes from Caddy's `X-Forwarded-For`, which Caddy sets itself, so a client can't fake it.
+
+To deploy:
+
+1. Get a server with Docker (the four containers used about 520 MB of RAM in testing, so 1 vCPU and 2 GB is enough) and point a DNS record for your domain, e.g. `demo.mandate.fund`, at it.
+2. Copy the repo there and create `.env` from [`.env.example`](.env.example): `DOMAIN`, `OWNER_TOKEN` and `GEMINI_API_KEY`.
+3. Run `docker compose up -d --build`. The keeper logs `pools warmed` about a minute later.
+
+A swap that is in flight when the keeper resets the fork fails, and trade history survives resets even though the old fork's transactions are gone.
+
 ## REST API
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/wallet` | Address, chain id, policy, DEXes |
-| PUT | `/api/wallet/policy` `{maxSlippageBps, perTradeCap, routing}` | Replace the live policy until restart (owner's control, not an agent tool) |
+| PUT | `/api/wallet/policy` `{maxSlippageBps, perTradeCap, routing}` | Replace the live policy until restart (owner's control, not an agent tool). Needs the `X-Owner-Token` header when `OWNER_TOKEN` is set |
 | GET | `/api/wallet/balances` | BNB and allowlisted token balances |
 | GET | `/api/wallet/transfers` | Indexed ERC-20 transfers to and from the wallet |
 | GET | `/api/quote?tokenIn=WBNB&tokenOut=USDT&amount=1` | Every pool's quote, plus the plan the routing mode picks |
@@ -485,8 +509,8 @@ CI runs `mvn -B test` on every push.
 - **SignatureGuard knows only the Permit / Permit2 family and its own intents.** Any other typed data is MEDIUM ("unrecognised"). It does not decode `personal_sign`, Seaport orders or `setApprovalForAll` transactions.
 - **The transfer indexer's cursor is in memory and starts at the chain head on boot.** Transfers made while the service is down are not backfilled, and native BNB transfers are not indexed.
 - **One wallet, and sends are serialised by a single lock.**
-- **No authentication on REST, MCP or chat.** The server binds to `127.0.0.1`. `demo/chat-demo.sh` deliberately opens it to the internet through a tunnel for the chat demo: fork only, test funds, and anyone with the link can use your free-tier model quota while it is open.
-- **The chat demo shares one wallet.** Everyone with the link sees the same balances and trades, and can edit the live policy. Chats go to Google under the Gemini free-tier terms, and its rate limits apply.
+- **No authentication on REST, MCP or chat.** Only policy changes can be locked, with `OWNER_TOKEN`. The server binds to `127.0.0.1`. `demo/chat-demo.sh` and the public demo server deliberately open it to the internet: fork only, test funds, and anyone with the link can sign and execute swaps on the demo wallet and use your free-tier model quota, within the per-visitor chat limit.
+- **The chat demo shares one wallet.** Everyone with the link sees the same balances and trades, and can edit the live policy unless `OWNER_TOKEN` is set. Chats go to Google under the Gemini free-tier terms, and its rate limits apply.
 
 ## License
 

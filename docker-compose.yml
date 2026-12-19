@@ -1,0 +1,48 @@
+# Public demo on one server: an Anvil fork of BSC, the wallet service, a keeper that re-forks and refunds the
+# demo wallet every RESET_MINUTES, and Caddy serving HTTPS on DOMAIN. Only Caddy (ports 80, 443) is reachable
+# from outside; Anvil and the service stay on the compose network. Settings come from .env (see .env.example).
+services:
+  anvil:
+    image: ghcr.io/foundry-rs/foundry:latest
+    command: ["anvil --host 0.0.0.0 --port 8545 --chain-id 56 --fork-url ${FORK_URL:-https://bsc-rpc.publicnode.com}"]
+    restart: unless-stopped
+
+  app:
+    build: .
+    environment:
+      RPC_URL: http://anvil:8545
+      SERVER_ADDRESS: 0.0.0.0
+      # one variable, never an empty second one: Spring only falls back to GOOGLE_API_KEY when GEMINI_API_KEY is absent
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-${GOOGLE_API_KEY:-}}
+      OWNER_TOKEN: "${OWNER_TOKEN:?set OWNER_TOKEN in .env (the password for policy changes)}"
+      CHAT_PER_MINUTE: ${CHAT_PER_MINUTE:-6}
+    volumes:
+      - app-data:/app/data
+    depends_on: [anvil]
+    restart: unless-stopped
+
+  keeper:
+    image: curlimages/curl:latest
+    entrypoint: ["/bin/sh", "/keeper.sh"]
+    environment:
+      FORK_URL: ${FORK_URL:-https://bsc-rpc.publicnode.com}
+      RESET_MINUTES: ${RESET_MINUTES:-45}
+    volumes:
+      - ./deploy/keeper.sh:/keeper.sh:ro
+    depends_on: [anvil, app]
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: "${DOMAIN:?set DOMAIN in .env, e.g. demo.mandate.fund}"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [app]
+    restart: unless-stopped
+
+volumes:
+  app-data:
+  caddy-data:

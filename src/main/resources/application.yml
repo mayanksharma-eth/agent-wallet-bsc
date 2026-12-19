@@ -1,6 +1,7 @@
 server:
   address: 127.0.0.1   # unauthenticated wallet API: localhost only (demo/chat-demo.sh tunnels it for the fork-only chat demo)
   port: 8080
+  forward-headers-strategy: native   # behind Caddy or cloudflared, the visitor's address comes from X-Forwarded-For
 
 spring:
   application:
@@ -40,6 +41,7 @@ chat:
   base-url: https://generativelanguage.googleapis.com/v1beta/openai
   api-key: ${GEMINI_API_KEY:${GOOGLE_API_KEY:}}
   model: ${GEMINI_MODEL:gemini-3.1-flash-lite}   # free tier, fast, reliable tool calls in testing (Dec 2026)
+  per-minute: ${CHAT_PER_MINUTE:6}   # messages per visitor address per minute (0 = no limit): protects the free model quota
 
 # Addresses are quoted on purpose: unquoted 0x... values are parsed by YAML as hex integers.
 # All verified on a BSC fork (bytecode, router -> factory/WBNB wiring, token symbol/decimals) and against the
@@ -47,6 +49,7 @@ chat:
 # See README "Verified addresses".
 wallet:
   rpc-url: ${RPC_URL:http://127.0.0.1:8545}
+  owner-token: ${OWNER_TOKEN:}   # set on a public server: policy changes then need it in the X-Owner-Token header
   chain-id: 56
   # Anvil account #0. A publicly known test key: fork only, never mainnet.
   private-key: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"

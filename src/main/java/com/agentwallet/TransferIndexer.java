@@ -40,8 +40,10 @@ public class TransferIndexer {
     public void poll() {
         try {
             long head = chain.web3j().ethBlockNumber().send().getBlockNumber().longValueExact();
-            if (cursor < 0) cursor = head;
-            if (head <= cursor) return;
+            // first poll, or the fork was re-forked at a newer block (the public demo does that every 45 minutes):
+            // start from the new head instead of asking for thousands of upstream blocks
+            if (cursor < 0 || head < cursor || head - cursor > 1_000) cursor = head;
+            if (head == cursor) return;
             index(cursor + 1, head, true);
             index(cursor + 1, head, false);
             cursor = head;

@@ -1,0 +1,4 @@
+# HTTPS for the public demo; Caddy gets and renews the certificate for $DOMAIN itself.
+{$DOMAIN} {
+	reverse_proxy app:8080
+}

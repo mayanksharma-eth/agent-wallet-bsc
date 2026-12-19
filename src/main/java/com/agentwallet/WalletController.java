@@ -6,14 +6,19 @@ import com.agentwallet.Store.Transfer;
 import com.agentwallet.WalletProperties.Policy;
 import com.agentwallet.WalletService.QuoteView;
 import com.agentwallet.WalletService.SignedIntent;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -34,15 +39,17 @@ public class WalletController {
     private final Chain chain;
     private final WalletProperties props;
     private final PolicyEngine policy;
+    private final byte[] ownerToken;
 
     public WalletController(WalletService wallet, SignatureGuard guard, Store store, Chain chain, WalletProperties props,
-                            PolicyEngine policy) {
+                            PolicyEngine policy, @Value("${wallet.owner-token:}") String ownerToken) {
         this.wallet = wallet;
         this.guard = guard;
         this.store = store;
         this.chain = chain;
         this.props = props;
         this.policy = policy;
+        this.ownerToken = ownerToken.getBytes(StandardCharsets.UTF_8);
     }
 
     @GetMapping("/wallet")
@@ -50,10 +57,16 @@ public class WalletController {
         return Map.of("address", chain.wallet(), "chainId", props.chainId(), "policy", policy.policy(), "dexes", props.dexes());
     }
 
-    /** The owner's control: replaces the live policy until restart. Deliberately not one of the agent's tools. */
+    /**
+     * The owner's control: replaces the live policy until restart. Deliberately not one of the agent's tools.
+     * With wallet.owner-token set (the public demo), the request must carry it in X-Owner-Token.
+     */
     @PutMapping("/wallet/policy")
-    public Policy updatePolicy(@RequestBody Policy p) {
-        return policy.update(p);
+    public ResponseEntity<?> updatePolicy(@RequestBody Policy p, @RequestHeader(value = "X-Owner-Token", required = false) String token) {
+        if (ownerToken.length > 0 && (token == null || !MessageDigest.isEqual(ownerToken, token.getBytes(StandardCharsets.UTF_8)))) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "only the wallet owner can change the policy: wrong or missing owner password"));
+        }
+        return ResponseEntity.ok(policy.update(p));
     }
 
     @GetMapping("/wallet/balances")
