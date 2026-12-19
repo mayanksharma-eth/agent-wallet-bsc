@@ -395,7 +395,7 @@ const ICON = {
   ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', fail: '<path d="M6 6l12 12M18 6L6 18"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
 };
-const NODES = [["agent", "Agent", "Gemini"], ["wallet", "Wallet", "EIP-712 signer"], ["guard", "Guard", "signature · policy · nonce"],
+const NODES = [["agent", "Agent", "5 tools"], ["wallet", "Wallet", "EIP-712 signer"], ["guard", "Guard", "signature · policy · nonce"],
                ["dex", "DEXes", "PancakeSwap · Uniswap"], ["anvil", "Anvil", "BSC fork · 56"]];
 const ORDER = NODES.map(n => n[0]);
 // What each wallet stage is called, which parts of the path it touches, and which part a failure belongs to.
@@ -474,7 +474,7 @@ function Stage(host) {
   const venueOf = route => venues.find(v => route === v.name || String(route).startsWith(v.name + " ")) || venues[0];
   const tier = (v, route) => String(route).slice(v.name.length).trim() || "pair";
   const parts = {
-    agent: piece(...AT.agent, "agent", `<div class="pi">${svg(ICON.agent, 18)}</div><b>Agent</b><small>Gemini</small>`),
+    agent: piece(...AT.agent, "agent", `<div class="pi">${svg(ICON.agent, 18)}</div><b>Agent</b><small>5 tools</small>`),
     wallet: piece(...AT.wallet, "wallet", `<div class="pi">${svg(ICON.wallet, 18)}</div><b>Your wallet</b><small>${short(walletAddr) || "agent wallet"}</small>`),
     gate: piece(...AT.gate, "gate", `<div class="pi">${svg(ICON.guard, 18)}</div><b>Guard</b><small>closed</small>`),
     router: piece(...AT.router, "router", `<div class="pi">${svg(ICON.dex, 18)}</div><b>Solver</b><small>routes · bids</small>`),
@@ -881,7 +881,7 @@ function Run() {
           lastThink.timed = true;
         } else {
           open.think.querySelector(".lbl").textContent = "Agent decided";
-          finish(open.think, "ok", "Gemini answered", at);
+          finish(open.think, "ok", "Agent answered", at);
           caption("agent", "answered in " + ms(ev.ms));
         }
       } else if (ev.type === "tool") {
