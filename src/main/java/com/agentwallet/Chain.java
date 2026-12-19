@@ -37,7 +37,7 @@ public class Chain {
         this.web3j = web3j;
         this.wallet = Keys.toChecksumAddress(credentials.getAddress());
         this.txManager = new RawTransactionManager(web3j, credentials, props.chainId());
-        this.receipts = new PollingTransactionReceiptProcessor(web3j, 250, 120);
+        this.receipts = new PollingTransactionReceiptProcessor(web3j, 500, 240);   // up to 2 min: a fork fetching cold state can be slow to mine
     }
 
     public String wallet() {
@@ -87,6 +87,15 @@ public class Chain {
         TransactionReceipt receipt = receipts.waitForTransactionReceipt(sent.getTransactionHash());
         if (!receipt.isStatusOK()) throw new TransactionException("transaction " + receipt.getTransactionHash() + " reverted");
         return receipt;
+    }
+
+    /** The receipt of a sent transaction, or empty if it is not mined yet (or the node can't be reached). */
+    public Optional<TransactionReceipt> receipt(String hash) {
+        try {
+            return web3j.ethGetTransactionReceipt(hash).send().getTransactionReceipt();
+        } catch (IOException e) {
+            return Optional.empty();
+        }
     }
 
     private EthCall ethCall(String to, String data) {

@@ -4,6 +4,8 @@ import com.agentwallet.WalletProperties.Dex;
 import com.agentwallet.WalletProperties.Dex.Kind;
 import java.math.BigInteger;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -46,9 +48,9 @@ public class Dexes {
 
     /** QuoterV2.QuoteExactInputSingleParams(tokenIn, tokenOut, amountIn, fee, sqrtPriceLimitX96): same on PancakeSwap and Uniswap. */
     public static class QuoteExactInputSingleParams extends StaticStruct {
-        public QuoteExactInputSingleParams(String tokenIn, String tokenOut, BigInteger amountIn, int fee) {
+        public QuoteExactInputSingleParams(String tokenIn, String tokenOut, BigInteger amountIn, int fee, BigInteger sqrtPriceLimitX96) {
             super(new Address(tokenIn), new Address(tokenOut), new Uint256(amountIn), new Uint24(fee),
-                    new Uint160(BigInteger.ZERO));
+                    new Uint160(sqrtPriceLimitX96));
         }
     }
 
@@ -78,8 +80,13 @@ public class Dexes {
 
     private static final Logger log = LoggerFactory.getLogger(Dexes.class);
 
+    // TickMath bounds: a sqrtPriceLimitX96 outside them makes the quoter revert.
+    private static final BigInteger MIN_SQRT_RATIO = new BigInteger("4295128739");
+    private static final BigInteger MAX_SQRT_RATIO = new BigInteger("1461446703485210103287273052203988822378723970342");
+
     private final Chain chain;
     private final List<Route> routes;
+    private final Map<String, String> factories = new ConcurrentHashMap<>();   // quoter -> its factory
 
     public Dexes(Chain chain, WalletProperties props) {
         this.chain = chain;
@@ -104,19 +111,47 @@ public class Dexes {
     }
 
     private BigInteger quoteOrThrow(Route r, String tokenIn, String tokenOut, BigInteger amountIn) {
+        BigInteger limit = r.dex().kind() == Kind.V2 ? null : priceLimit(r, tokenIn, tokenOut);
+        if (r.dex().kind() != Kind.V2 && limit == null) return null;   // no such pool
         Function fn = r.dex().kind() == Kind.V2
                 ? new Function("getAmountsOut", List.of(new Uint256(amountIn), path(tokenIn, tokenOut)),
                         List.of(new TypeReference<DynamicArray<Uint256>>() {}))
-                : new Function("quoteExactInputSingle", List.of(new QuoteExactInputSingleParams(tokenIn, tokenOut, amountIn, r.fee())),
+                : new Function("quoteExactInputSingle", List.of(new QuoteExactInputSingleParams(tokenIn, tokenOut, amountIn, r.fee(), limit)),
                         List.of(new TypeReference<Uint256>() {}, new TypeReference<Uint160>() {},
                                 new TypeReference<Uint32>() {}, new TypeReference<Uint256>() {}));
         BigInteger out = chain.call(r.dex().kind() == Kind.V2 ? r.router() : r.dex().quoter(), fn).map(o -> {
-            if (r.dex().kind() != Kind.V2) return (BigInteger) o.get(0).getValue();
+            if (r.dex().kind() != Kind.V2) {
+                // Stopped at the limit: the pool can't take amountIn without moving its price 2x, and the output
+                // covers only part of the input. Not a quote for this trade, so the pool is skipped.
+                return limit.equals(o.get(1).getValue()) ? null : (BigInteger) o.get(0).getValue();
+            }
             @SuppressWarnings("unchecked")
             List<Uint256> amounts = ((DynamicArray<Uint256>) o.get(0)).getValue();
             return amounts.get(amounts.size() - 1).getValue();
         }).orElse(null);
         return out == null || out.signum() == 0 ? null : out;
+    }
+
+    /**
+     * sqrtPriceLimitX96 at half or double the pool's current price, or null when the pool doesn't exist. Without a
+     * limit, a quote through a nearly empty pool runs the price to the end of the tick range, reading thousands of
+     * empty tick-bitmap words: minutes on a cold fork, during which the node mines nothing else.
+     */
+    private BigInteger priceLimit(Route r, String tokenIn, String tokenOut) {
+        String factory = factories.computeIfAbsent(r.dex().quoter(), q -> chain.call(q,
+                new Function("factory", List.of(), List.of(new TypeReference<Address>() {})))
+                .map(o -> o.get(0).getValue().toString()).orElseThrow(() -> new IllegalStateException("quoter " + q + " has no factory()")));
+        String pool = chain.call(factory, new Function("getPool", List.of(new Address(tokenIn), new Address(tokenOut), new Uint24(r.fee())),
+                List.of(new TypeReference<Address>() {}))).map(o -> o.get(0).getValue().toString()).orElse(null);
+        if (pool == null || Numeric.toBigInt(pool).signum() == 0) return null;
+        BigInteger sqrtPrice = chain.call(pool, new Function("slot0", List.of(), List.of(new TypeReference<Uint160>() {})))
+                .map(o -> (BigInteger) o.get(0).getValue()).orElse(null);
+        if (sqrtPrice == null || sqrtPrice.signum() == 0) return null;
+        // Selling token0 (the lower address) lowers the price token1/token0; selling token1 raises it. sqrt(2) = 1.41421356.
+        boolean zeroForOne = Numeric.toBigInt(tokenIn).compareTo(Numeric.toBigInt(tokenOut)) < 0;
+        BigInteger limit = zeroForOne ? sqrtPrice.multiply(BigInteger.valueOf(100_000_000)).divide(BigInteger.valueOf(141_421_356))
+                : sqrtPrice.multiply(BigInteger.valueOf(141_421_356)).divide(BigInteger.valueOf(100_000_000));
+        return limit.max(MIN_SQRT_RATIO.add(BigInteger.ONE)).min(MAX_SQRT_RATIO.subtract(BigInteger.ONE));
     }
 
     /** Calldata for one leg. minOut and deadline are enforced by the router on-chain. */

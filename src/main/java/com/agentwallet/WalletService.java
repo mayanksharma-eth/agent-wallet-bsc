@@ -26,6 +26,7 @@ import org.web3j.abi.datatypes.generated.Uint256;
 import org.web3j.crypto.Hash;
 import org.web3j.protocol.core.methods.response.Log;
 import org.web3j.protocol.core.methods.response.TransactionReceipt;
+import org.web3j.protocol.exceptions.TransactionException;
 import org.web3j.utils.Numeric;
 
 /**
@@ -178,6 +179,14 @@ public class WalletService {
             }
         } catch (Exception e) {
             Progress.fail("approve", e.getMessage());
+            // Sent but unconfirmed: the allowance may still read 0, so reset without checking; the later nonce lands after it.
+            if (e instanceof TransactionException te && te.getTransactionHash().isPresent()) {
+                try {
+                    chain.send(intent.tokenIn(), approve(approved.get(approved.size() - 1), BigInteger.ZERO));
+                } catch (Exception r) {
+                    log.warn("could not reset the unconfirmed approval {}: {}", te.getTransactionHash().get(), r.getMessage());
+                }
+            }
             revoke(intent.tokenIn(), approved);
             return record(intent, "FAILED", plan, null, null, e.getMessage());
         }
@@ -210,6 +219,7 @@ public class WalletService {
         var filled = new ArrayList<Leg>();
         var txs = new ArrayList<String>();
         BigInteger got = BigInteger.ZERO;
+        var late = new LinkedHashMap<Leg, Map<String, Object>>();   // sent, but no receipt within the wait
         i = 0;
         for (var e : ready.entrySet()) {
             Leg l = e.getKey();
@@ -220,15 +230,32 @@ public class WalletService {
                 got = got.add(received(receipt, intent.tokenOut()));
                 filled.add(l);
                 txs.add(receipt.getTransactionHash());
-                Progress.ok("send", "Mined", with(with(with(with(leg, "tx", receipt.getTransactionHash()),
-                        "block", receipt.getBlockNumber().toString()), "gas", receipt.getGasUsed().toString()), "transfers", transfers(receipt)));
+                Progress.ok("send", "Mined", mined(leg, receipt));
             } catch (Exception ex) {
                 Progress.fail("send", l.route().label() + ": " + ex.getMessage());
-                problems.add(l.route().label() + " failed: " + ex.getMessage());
+                if (ex instanceof TransactionException te && te.getTransactionHash().isPresent()) late.put(l, with(leg, "tx", te.getTransactionHash().get()));
+                else problems.add(l.route().label() + " failed: " + ex.getMessage());
                 if (!intent.allowPartialFill()) break;
             }
         }
         revoke(intent.tokenIn(), approved);
+
+        // The reset is sent with a later nonce, so once it is mined every swap sent before it is too:
+        // a leg whose receipt wait timed out has now either filled or reverted, and the record says which.
+        for (var e : late.entrySet()) {
+            Leg l = e.getKey();
+            String hash = (String) e.getValue().get("tx");
+            Optional<TransactionReceipt> receipt = chain.receipt(hash);
+            if (receipt.isPresent() && receipt.get().isStatusOK()) {
+                got = got.add(received(receipt.get(), intent.tokenOut()));
+                filled.add(l);
+                txs.add(hash);
+                Progress.ok("send", "Mined after the receipt wait timed out", mined(e.getValue(), receipt.get()));
+            } else {
+                problems.add(l.route().label() + " failed: " + (receipt.isPresent() ? "transaction " + hash + " reverted"
+                        : "no receipt for " + hash + " yet; it may still mine"));
+            }
+        }
 
         BigInteger filledIn = filled.stream().map(Leg::amountIn).reduce(BigInteger.ZERO, BigInteger::add);
         if (filled.isEmpty()) return record(intent, "FAILED", plan, null, null, String.join("; ", problems));
@@ -312,6 +339,11 @@ public class WalletService {
         return Map.of("route", l.route().label(), "dex", l.route().dex().name(), "router", l.route().router(),
                 "fn", l.route().function(), "amount", in.format(l.amountIn()) + " " + props.symbol(in.address()),
                 "out", out.format(l.quotedOut()), "leg", i, "legs", n);
+    }
+
+    private Map<String, Object> mined(Map<String, Object> leg, TransactionReceipt receipt) {
+        return with(with(with(with(leg, "tx", receipt.getTransactionHash()), "block", receipt.getBlockNumber().toString()),
+                "gas", receipt.getGasUsed().toString()), "transfers", transfers(receipt));
     }
 
     private static Map<String, Object> with(Map<String, Object> m, String k, Object v) {
