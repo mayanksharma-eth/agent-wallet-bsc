@@ -23,6 +23,6 @@ echo "Warming the fork's pool cache..."
 for amount in 1 100; do curl -sf "$API/api/quote?tokenIn=WBNB&tokenOut=USDT&amount=$amount" >/dev/null || true; done
 
 command -v cloudflared >/dev/null || { echo "Install cloudflared first: brew install cloudflared"; exit 1; }
-echo "While the tunnel is open, anyone with its URL can use the chat, the REST API and MCP on this fork."
+echo "While the tunnel is open, anyone with its URL can use the chat and the REST API on this fork. (MCP over SSE does not pass through quick tunnels.)"
 echo "Share the https://...trycloudflare.com URL printed below."
 exec cloudflared tunnel --url "$API"
