@@ -1,0 +1,83 @@
+# Architecture invariants
+
+These must stay true after every change. Each one names where it is enforced and the test that fails if it breaks. To change one, do it on purpose and update this file in the same commit.
+
+Java tests run with `mvn -B test`. Forge tests (`contracts/test/MandateOrders.t.sol`) need a local fork; see [README › Tests](README.md#tests).
+
+## Wallet-wide
+
+**W1. Fork only, as chain 31337.** Anvil runs BSC with `--chain-id 31337`. Every EIP-712 domain carries that chain id: the wallet's `SwapIntent` and Permit2's domain for orders. A signature made on the fork does not verify on BSC mainnet (chain 56). The key is Anvil account #0, a public test key, never a real key.
+Enforced in `wallet.chain-id`, `docker-compose.yml`, `contracts/foundry.toml`, and in `SignatureGuard`, which rates any other chain id HIGH.
+Tests: `IntentSignerTest` (cast vectors on chain 31337), `test_forkSignature_doesNotWorkOnMainnetChainId`.
+
+**W2. Exact approvals only.** No component ever grants an unlimited approval.
+- **Swaps.** Each router is approved exactly its legs' amount and revoked afterwards.
+- **Orders.** The wallet approves Permit2 exactly the sum of its open orders in each token, and resets that to 0 when none are open. The Mandate contract gets no ERC-20 allowance from the wallet. Inside a fill, the contract approves each router exactly that leg's amount.
+
+Enforced in `WalletService`, `Orders.syncAllowances` and `MandateOrders._swap`.
+Tests: the forge round trips assert a Permit2 allowance of 0 after every fill. The E2E run showed 1e18 while one 1 WBNB order was open, then 0.
+
+**W3. Simulate before send.** `Chain.send` runs `eth_call` before it signs a transaction. This covers swaps, approvals, order fills and cancels.
+
+**W4. Every signature and nonce is verified on every execution.** Swaps are checked by `WalletService` (signer, then nonce burned in H2). Orders are checked by Permit2 inside `fill`, in the same call that moves the tokens: signer, unordered nonce, deadline.
+Tests: `IntentSignerTest` (each field tampered), `PolicyEngineTest` (replay), `test_replayedSignature_reverts`, `test_expiredOrder_reverts`.
+
+**W5. Refusals are human-readable.** Policy blocks, order-draft refusals and order status changes each carry a sentence saying why, such as `the trigger is already met: WBNB is 449.976 USDT now (10-min TWAP)`.
+
+**W6. The agent drafts; the user signs.** The agent's tools are `get_balances`, `quote_swap`, `swap`, `get_trades`, `check_signature`, `draft_order`, `list_orders` and `cancel_order`. Two actions are not agent tools, only a person's click on the page or a REST call (with `X-Owner-Token` when `OWNER_TOKEN` is set):
+- signing an order: `POST /api/orders/{id}/sign`
+- cancelling a signed order: `POST /api/orders/{id}/cancel`
+
+`cancel_order` only discards unsigned drafts. **Exception:** `swap`, see F1.
+
+**W7. The wallet validates and never guesses.** `Orders.draft` refuses an order with a missing or unclear pair, amount, price token, direction or trigger. It also refuses one whose trigger is already met, or whose pair has no allowlisted oracle pool. The system prompt tells the agent to ask instead of filling fields in, but the refusal comes from the server, not from the prompt.
+
+## Limit and stop-loss orders
+
+An order is a Permit2 `PermitWitnessTransferFrom` with an `Order` witness. The spender is the `MandateOrders` contract.
+
+**O1. Signed fields can't change.** The permit covers `tokenIn`, `amountIn`, `nonce` and `deadline`. The witness covers `orderType`, `tokenOut`, `minAmountOut`, `oracle`, `triggerPrice` and `direction`. Changing any of them, as the agent, a solver or anyone else, makes Permit2 revert with `InvalidSigner`.
+Test: `test_solverCannotSupplyAPrice` (changed trigger and minimum out).
+
+**O2. The trigger is judged on-chain from a TWAP, never from a price someone supplies.** `fill` reads `observe()` on the signed oracle pool and compares the time-weighted price with `triggerPrice`:
+- `LIMIT` uses a 30-minute window.
+- `STOP_LOSS` uses a shorter window, 5 to 10 minutes. It is a constructor argument: `wallet.orders.stop-loss-twap-seconds`, default 600.
+
+A one-block spike or flash loan barely moves the average.
+Tests: `test_oneBlockSpike_doesNotTriggerStopLoss`, `test_priceNotReached_doesNotFill`, `test_fastCrash_stopLossFillsAtOrAboveItsFloor`, and the eight direction tests (both directions × LIMIT and STOP_LOSS × WBNB priced directly or inverted).
+
+**O3. Oracle pools come from an allowlist of deep pools.** The contract's allowlist is fixed at deployment (`wallet.orders.oracle-pools`). A fill reverts on any other pool (`OracleNotAllowed`) or on a pool for another pair (`OracleWrongPair`). A draft can only pick from the same list: the deepest allowlisted pool for the pair.
+Test: `test_solverCannotSupplyAPrice` (a fake pool and a thin real pool).
+
+**O4. The minimum out is checked on what the signer actually receives.** The contract measures the signer's `tokenOut` balance before and after the swap legs, and reverts with `InsufficientOutput` if the increase is below `minAmountOut`. Router or solver output claims are never used.
+Test: `test_sandwich_revertsOnMinAmountOut`.
+
+**O5. Output goes only to the signer.** Every leg's recipient is `o.signer`. The legs add up to exactly `amountIn` (`LegsDoNotAddUp`) and use only allowlisted routers (`RouterNotAllowed`). The contract reverts if any `tokenIn` stays behind (`FundsLeftBehind`).
+Tests: the round trips assert that the solver and the contract hold nothing afterwards. Also `test_solverCannotRouteElsewhere`.
+
+**O6. Solvers are trusted with nothing.** `fill` is open to anyone. A solver supplies only the route (`legs`). It can't change the price, the trigger, the recipient or the minimum, so the worst it can do is not fill. The in-process solver (`OrderSolver`) uses its own key (Anvil #1), which pays gas and holds no user funds.
+
+**O7. A cancel takes effect on-chain.** Cancelling a signed order sends Permit2 `invalidateUnorderedNonces` from the wallet, so the signature can never be used again. Marking it cancelled in the database is not enough.
+Test: `test_cancelledOrder_cannotFill`.
+
+**O8. Order status follows the chain.** The indexer (`Orders.index`) derives each status from chain data:
+- `FILLED` comes only from a `Filled` event for the signer and nonce.
+- A used nonce with no `Filled` event means `CANCELLED`.
+- `EXPIRED` is judged by block time, which is what Permit2 checks, not the server clock.
+- `TRIGGERED` means the contract's own `triggered()` view returned true.
+
+Statuses run `DRAFT → OPEN → TRIGGERED → FILLED | CANCELLED | EXPIRED`.
+
+**O9. Fills are sent through a configurable settlement RPC.** `wallet.orders.settlement-rpc-url` (`SETTLEMENT_RPC_URL`) sends fill transactions, so on a real chain they can go to a private relay instead of the public mempool. Reads stay on `RPC_URL`. On the fork both point at Anvil.
+
+## Fork-specific behavior
+
+- **EIP-7702 delegations.** On BSC mainnet, Anvil accounts #0–#2 carry 7702 delegation code (`0xef0100…`). Permit2 checks a signer that has code with ERC-1271 instead of `ecrecover`, so orders from the wallet would fail. On the fork only, the app clears that code from the wallet with `anvil_setCode`, and only when it is a 7702 delegation.
+- **Deployment.** The app deploys `MandateOrders` with CREATE2 (the Arachnid deployer, salt 0). The address follows from the bundled bytecode and the config. After a re-fork it redeploys at the same address, so signed orders stay valid. If the routers, oracle pools or stop-loss window change, the address changes, and orders signed for the old one can't be filled by the app.
+
+## Follow-ups: known breaks
+
+**F1. `swap` still signs on the server, from an agent tool. This breaks W6 for swaps.** When the agent calls `swap`, `WalletService` builds the `SwapIntent` and signs it with the wallet key in the same call. The signature proves the intent was not changed between signing and execution. It does not prove that a person approved it. Orders don't have this gap: the agent can only draft them.
+Fix: give swaps the order flow (the agent drafts, the user signs on the page), or sign them with a scoped session key that is not the wallet's key. Not changed in the orders work.
+
+**F2. Orders are signed by the server-held key on the user's click.** The demo has one key, so the click is the approval, guarded by `OWNER_TOKEN` on the public demo. Signing in the user's own wallet (for example `eth_signTypedData_v4` in the browser) would leave the server unable to sign at all.

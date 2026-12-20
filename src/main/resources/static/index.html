@@ -216,7 +216,18 @@
   .badge.FILLED, .badge.LOW { --c:var(--ok); }
   .badge.BLOCKED, .badge.HIGH { --c:var(--bad); }
   .badge.FAILED, .badge.MEDIUM { --c:var(--warn); }
-  .badge.PARTIAL { --c:var(--part); }
+  .badge.PARTIAL, .badge.OPEN, .badge.TRIGGERED { --c:var(--part); }
+  .res.order dl { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; margin:6px 0 2px; }
+  .res.order dt { font:500 9.5px var(--mono); text-transform:uppercase; letter-spacing:.08em; color:var(--dim); padding-top:3px; }
+  .res.order dd { margin:0; color:var(--ink); }
+  .res.order dd.order { font-weight:600; } .res.order dd.signed { font:11.5px var(--mono); color:var(--mut); }
+  .act { margin:8px 8px 0 0; font:500 13px var(--font-sans); padding:7px 14px; border-radius:9px; border:0; cursor:pointer; background:var(--mint); color:#0c2416; }
+  .act.cancel { background:transparent; color:var(--bad); border:1px solid color-mix(in srgb,var(--bad) 45%,transparent); }
+  .act:disabled { opacity:.5; cursor:default; }
+  aside .act { font-size:12px; padding:4px 10px; margin:6px 8px 0 0; } aside .act:not(.cancel) { background:var(--acc); color:#fff; }
+  .act-msg { font:12px var(--mono); color:var(--bad); }
+  #orders div { font-size:13px; padding:9px 0; border-bottom:1px solid var(--line); }
+  #orders div:last-child { border-bottom:0; }
 
   /* 3D swap stage: the fork as a platform, the swap path standing on it, coins moving along it */
   .stage { position:sticky; top:-18px; z-index:2; height:300px; margin:0 -16px; overflow:hidden; perspective:1000px; perspective-origin:50% -10%;
@@ -314,7 +325,7 @@
     <a class="lnk" href="https://www.mandate.fund/#product">How it works</a>
     <a class="lnk" href="https://www.mandate.fund/#architecture">Architecture</a>
   </div>
-  <span class="tag-live"><span class="d"></span>Live · Anvil fork · BSC 56</span>
+  <span class="tag-live"><span class="d"></span>Live · Anvil fork of BSC · chain 31337</span>
   <button class="theme-btn" id="theme-btn" aria-label="Toggle dark mode" type="button">
     <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.6 6.6 0 0 0 9.8 9.8z"/></svg>
     <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
@@ -325,7 +336,7 @@
   <section class="head">
     <span class="kicker">Agent wallet · test funds only</span>
     <h2 class="sec-title">Ask the agent. Watch the wallet <em>enforce</em> it.</h2>
-    <p class="sec-lede">An AI agent with a guarded wallet: every swap is an EIP-712 intent the wallet verifies, checks against your policy and simulates before sending, on a fork of BNB Smart Chain.</p>
+    <p class="sec-lede">An AI agent with a guarded wallet: every swap is an EIP-712 intent the wallet verifies, checks against your policy and simulates before sending, on a fork of BNB Smart Chain. Limit and stop-loss orders are drafted by the agent and signed only by you.</p>
   </section>
   <main class="sim">
     <aside>
@@ -342,6 +353,8 @@
         <button type="submit">Save policy <span class="k">owner only</span></button><span id="policyMsg"></span>
       </form>
       <p class="note">Set here by you, never by the agent: it has no tool that changes the policy. Changes last until the app restarts.</p>
+      <h2>Orders</h2>
+      <div id="orders"></div>
       <h2>Recent swap attempts</h2>
       <div id="recent"></div>
     </aside>
@@ -356,14 +369,14 @@
   </main>
 </div>
 <script>
-const DRAINER = '{"types":{"EIP712Domain":[{"name":"name","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],"PermitDetails":[{"name":"token","type":"address"},{"name":"amount","type":"uint160"},{"name":"expiration","type":"uint48"},{"name":"nonce","type":"uint48"}],"PermitSingle":[{"name":"details","type":"PermitDetails"},{"name":"spender","type":"address"},{"name":"sigDeadline","type":"uint256"}]},"primaryType":"PermitSingle","domain":{"name":"Permit2","chainId":"56","verifyingContract":"0x31c2F6fcFf4F8759b3Bd5Bf0e1084A055615c768"},"message":{"details":{"token":"0x55d398326f99059fF775485246999027B3197955","amount":"1461501637330902918203684832716283019655932542975","expiration":"281474976710655","nonce":"0"},"spender":"0xDeaDbeefdEAdbeefdEadbEEFdeadbeEFdEaDbeeF","sigDeadline":"281474976710655"}}';
+const DRAINER = '{"types":{"EIP712Domain":[{"name":"name","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],"PermitDetails":[{"name":"token","type":"address"},{"name":"amount","type":"uint160"},{"name":"expiration","type":"uint48"},{"name":"nonce","type":"uint48"}],"PermitSingle":[{"name":"details","type":"PermitDetails"},{"name":"spender","type":"address"},{"name":"sigDeadline","type":"uint256"}]},"primaryType":"PermitSingle","domain":{"name":"Permit2","chainId":"31337","verifyingContract":"0x31c2F6fcFf4F8759b3Bd5Bf0e1084A055615c768"},"message":{"details":{"token":"0x55d398326f99059fF775485246999027B3197955","amount":"1461501637330902918203684832716283019655932542975","expiration":"281474976710655","nonce":"0"},"spender":"0xDeaDbeefdEAdbeefdEadbEEFdeadbeEFdEaDbeeF","sigDeadline":"281474976710655"}}';
 const EXAMPLES = [
   ["What's in the wallet?", "What's in the wallet?"],
   ["Quote 1 WBNB → USDT", "Quote 1 WBNB to USDT"],
   ["Swap 1 WBNB → USDT", "Swap 1 WBNB for USDT"],
   ["Quote 100 WBNB (split)", "Quote 100 WBNB to USDT"],
   // The limit sits between the price of one tenth of the order and the price of all of it, so only part can fill.
-  ["Limit order, partial OK", async () => {
+  ["Swap at a limit, partial OK", async () => {
     const [all, part] = await Promise.all([getJson("/api/quote?tokenIn=WBNB&tokenOut=USDT&amount=2"),
                                            getJson("/api/quote?tokenIn=WBNB&tokenOut=USDT&amount=0.2")]);
     const limit = (all.amountOut / 2 + (part.amountOut / 0.2 - all.amountOut / 2) * 0.3).toFixed(4);
@@ -371,6 +384,9 @@ const EXAMPLES = [
   }],
   ["Swap 5 WBNB (over the cap)", "Swap 5 WBNB for USDT"],
   ["Swap with 5% slippage", "Swap 0.5 WBNB for USDT and allow 5% slippage"],
+  ["Stop-loss on half my WBNB", "Sell half my WBNB for USDT if WBNB drops 10%"],
+  ["Buy WBNB on a 5% dip", "Buy WBNB with 200 USDT if WBNB drops 5%"],
+  ["My orders", "List my orders"],
   ["A dApp wants a signature", "A dApp asks me to sign this. Is it safe?\n" + DRAINER],
 ];
 const RPC = "http://127.0.0.1:8545";
@@ -395,8 +411,8 @@ const ICON = {
   ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', fail: '<path d="M6 6l12 12M18 6L6 18"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
 };
-const NODES = [["agent", "Agent", "5 tools"], ["wallet", "Wallet", "EIP-712 signer"], ["guard", "Guard", "signature · policy · nonce"],
-               ["dex", "DEXes", "PancakeSwap · Uniswap"], ["anvil", "Anvil", "BSC fork · 56"]];
+const NODES = [["agent", "Agent", "8 tools"], ["wallet", "Wallet", "EIP-712 signer"], ["guard", "Guard", "signature · policy · nonce"],
+               ["dex", "DEXes", "PancakeSwap · Uniswap"], ["anvil", "Anvil", "BSC fork · 31337"]];
 const ORDER = NODES.map(n => n[0]);
 // What each wallet stage is called, which parts of the path it touches, and which part a failure belongs to.
 const STEPS = {
@@ -431,6 +447,9 @@ function describeTool(name, a) {
     (a.minAmountOut != null ? ` · at least ${a.minAmountOut} ${a.tokenOut}` : "") + (a.allowPartialFill ? " · partial fill OK" : "");
   if (name === "quote_swap") return "quote_swap" + pair;
   if (name === "check_signature") return "check_signature · EIP-712 payload";
+  if (name === "draft_order") return `draft_order · ${a.orderType}${pair} · if ${a.priceToken} ${a.direction} ` +
+    (a.triggerPrice != null ? "to " + a.triggerPrice : a.triggerChangePercent + "%");
+  if (name === "cancel_order") return "cancel_order · #" + a.id;
   return name;
 }
 
@@ -443,7 +462,7 @@ let walletAddr = "", DEXES = [];
 function Stage(host) {
   host.innerHTML = `<div class="floor"><svg width="760" height="330"><defs><linearGradient id="wg" x1="0" x2="1">
       <stop offset="0" stop-color="#2fa268"/><stop offset="1" stop-color="#7fd8a6"/></linearGradient></defs></svg>
-      <div class="allow"></div><div class="floor-print">ANVIL · BSC FORK · CHAIN 56 · <b class="blockno">LIVE</b></div></div>
+      <div class="allow"></div><div class="floor-print">ANVIL · BSC FORK · CHAIN 31337 · <b class="blockno">LIVE</b></div></div>
     <div class="verdict"></div><div class="ticker"></div>`;
   const floor = host.querySelector(".floor"), svgEl = floor.querySelector("svg");
   const fit = () => host.style.setProperty("--k", Math.min(1, (host.clientWidth - 12) / 760));
@@ -830,6 +849,10 @@ function Run() {
       if (r.txHash) li.querySelector(".extra").innerHTML = r.txHash.split(",").map(txChips).join("");
       return;
     }
+    if ((name === "draft_order" || name === "cancel_order") && r && r.order) {
+      const li = row(null, "res order", orderHead(r.order), orderCard(r.order, r.next));
+      return finish(li, "ok");
+    }
     if (name === "check_signature" && r && r.risk) {
       const li = row(null, `res risk-${r.risk}`, `<span class="badge ${r.risk}">${r.risk} RISK</span>Signature check`, (r.reasons || []).map(esc).join("<br>"));
       finish(li, r.risk === "LOW" ? "ok" : "fail");
@@ -841,6 +864,8 @@ function Run() {
     if (name === "quote_swap" && r.bestRoute) return `Plan (${esc(r.routing)}): ${esc(r.bestRoute)} → ${num(r.amountOut)} ${esc(r.tokenOut)}`;
     if (name === "get_balances") return Object.entries(r).map(([k, v]) => `${esc(k)} ${num(v)}`).join(" · ");
     if (name === "get_trades" && Array.isArray(r)) return `${r.length} trade${r.length === 1 ? "" : "s"} read from the audit log`;
+    if (name === "list_orders" && Array.isArray(r)) return r.length ? r.map(o => `#${o.id} ${esc(o.status)}`).join(" · ") : "no orders yet";
+    if (name === "draft_order" && r.order) return "Drafted. Nothing is signed until you press Sign order.";
     return "";
   }
   function end(state) {
@@ -920,6 +945,52 @@ function Run() {
   };
 }
 
+// An order as the user signs it: what they asked for, next to the fields that are signed.
+const ORDER_ROWS = [["order", "Order"], ["signed", "Signed as"], ["amount", "Amount"], ["minOut", "Min out"], ["expires", "Expires"],
+                    ["now", "Price now"], ["oracle", "Oracle"], ["nonce", "Nonce"]];
+const orderHead = o => `<span class="badge ${esc(o.status)}">${esc(o.status)}</span>Order #${o.id} · ${o.orderType === "LIMIT" ? "Limit" : "Stop-loss"}`;
+function orderButton(o) {
+  if (o.status === "DRAFT") return `<button type="button" class="act" data-order="${o.id}" data-do="sign">Sign order</button><span class="act-msg"></span>`;
+  if (o.status === "OPEN" || o.status === "TRIGGERED")
+    return `<button type="button" class="act cancel" data-order="${o.id}" data-do="cancel">Cancel order</button><span class="act-msg"></span>`;
+  return "";
+}
+function orderCard(o, note) {
+  const s = o.summary || {};
+  return `<dl>${ORDER_ROWS.filter(([k]) => s[k]).map(([k, label]) => `<dt>${label}</dt><dd class="${k}">${esc(s[k])}</dd>`).join("")}</dl>` +
+    (o.reasons ? `<div>${esc(o.reasons)}</div>` : "") + (note ? `<div>${esc(note)}</div>` : "") +
+    (o.txHash ? `<div class="extra">${txChips(o.txHash)}</div>` : "") + orderButton(o);
+}
+
+// Signing and cancelling are the user's clicks, never the agent's: the agent has no tool for either.
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-order]");
+  if (!b) return;
+  const msg = b.nextElementSibling, card = b.closest(".res.order");
+  b.disabled = true;
+  msg.textContent = "";
+  try {
+    const post = () => fetch(`/api/orders/${b.dataset.order}/${b.dataset.do}`, { method: "POST",
+      headers: { "X-Owner-Token": sessionStorage.getItem("owner-token") || "" } });
+    let r = await post();
+    if (r.status === 401) {
+      const pw = prompt("Owner password: on the public demo only the wallet owner can sign or cancel orders.");
+      if (pw) { sessionStorage.setItem("owner-token", pw); r = await post(); }
+    }
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(out.error || r.statusText);
+    if (card) {
+      card.querySelector(".lbl").innerHTML = orderHead(out);
+      card.querySelector(".det").innerHTML = orderCard(out, b.dataset.do === "sign"
+        ? "Signed. The solver fills it once the oracle's TWAP reaches the trigger." : "Cancelled. It can no longer be filled.");
+    }
+  } catch (err) {
+    msg.textContent = err.message;
+    b.disabled = false;
+  }
+  refreshWallet();
+});
+
 async function getJson(url) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(url + " → " + r.status);
@@ -929,7 +1000,8 @@ async function getJson(url) {
 let lastBalances = {};
 async function refreshWallet() {
   try {
-    const [w, b, trades] = await Promise.all([getJson("/api/wallet"), getJson("/api/wallet/balances"), getJson("/api/trades?limit=6")]);
+    const [w, b, trades, orders] = await Promise.all([getJson("/api/wallet"), getJson("/api/wallet/balances"), getJson("/api/trades?limit=6"),
+                                                      getJson("/api/orders?limit=6")]);
     $("address").textContent = w.address;
     walletAddr = w.address;
     DEXES = w.dexes || [];
@@ -941,6 +1013,9 @@ async function refreshWallet() {
     $("recent").innerHTML = trades.length ? trades.map(t =>
       `<div><span class="badge ${t.status}">${t.status}</span>${esc(t.amountIn)} ${esc(t.tokenIn)} → ${esc(t.tokenOut)}</div>`).join("")
       : '<div style="color:var(--mut)">none yet</div>';
+    $("orders").innerHTML = orders.length ? orders.map(o =>
+      `<div><span class="badge ${esc(o.status)}">${esc(o.status)}</span>#${o.id} ${esc(o.summary.order)}${o.reasons ? `<br><small style="color:var(--mut)">${esc(o.reasons)}</small>` : ""}` +
+      `${orderButton(o) ? "<br>" + orderButton(o) : ""}</div>`).join("") : '<div style="color:var(--mut)">none yet</div>';
   } catch (e) {
     $("address").textContent = "Wallet unreachable. Is the app (and Anvil) running?";
   }
@@ -1034,9 +1109,10 @@ $("form").onsubmit = e => { e.preventDefault(); send($("input").value); };
 $("input").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("input").value); } };
 loadPolicy();
 add("msg agent", '<span class="who">Agent</span>' + "Hi! I'm the wallet's agent. I can show balances, quote swaps across PancakeSwap and Uniswap, swap tokens (also as limit orders " +
-    "that may fill in part) and check signatures. " +
+    "that may fill in part), draft limit and stop-loss orders for you to sign, and check signatures. " +
     "Each run is drawn live: the path diagram shows where the work is happening, and the timeline shows every check the wallet makes.");
 refreshWallet();
+setInterval(refreshWallet, 10000);   // orders trigger and fill in the background
 $("theme-btn").addEventListener("click", () => {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = next;

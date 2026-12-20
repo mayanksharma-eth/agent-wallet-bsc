@@ -1,0 +1,14 @@
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+libs = ["lib"]
+solc = "0.8.26"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+# No metadata hash in the bytecode, so the initcode the app deploys is reproducible from the source alone.
+bytecode_hash = "none"
+cbor_metadata = false
+# The fork runs as chain 31337, not BSC's 56, so Permit2 signatures made on it are invalid on mainnet.
+chain_id = 31337

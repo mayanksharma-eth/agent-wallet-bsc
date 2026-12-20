@@ -35,11 +35,11 @@ jq <<<"$SIGNED"
 EXEC=$(jq -c '{intent, signature}' <<<"$SIGNED")
 
 step "5. Check the agent's own SwapIntent with the signature guard"
-TYPED=$(jq -c '{types: {EIP712Domain: [{name:"name",type:"string"},{name:"version",type:"string"},{name:"chainId",type:"uint256"}],
+TYPED=$(jq -c --argjson chain "$(get /api/wallet | jq .chainId)" '{types: {EIP712Domain: [{name:"name",type:"string"},{name:"version",type:"string"},{name:"chainId",type:"uint256"}],
   SwapIntent: [{name:"tokenIn",type:"address"},{name:"tokenOut",type:"address"},{name:"amountIn",type:"uint256"},
   {name:"minAmountOut",type:"uint256"},{name:"nonce",type:"uint256"},{name:"deadline",type:"uint256"},
   {name:"allowPartialFill",type:"bool"}]},
-  primaryType: "SwapIntent", domain: {name:"AgentWallet", version:"1", chainId:56}, message: .intent}' <<<"$SIGNED")
+  primaryType: "SwapIntent", domain: {name:"AgentWallet", version:"1", chainId:$chain}, message: .intent}' <<<"$SIGNED")
 R=$(post /api/signatures/check "$TYPED"); jq <<<"$R"; expect "$R" .risk LOW "own SwapIntent is LOW risk"
 
 step "6. Execute: verify signature + nonce, policy, exact approval, simulate, send"

@@ -53,7 +53,7 @@ public class SignatureGuard {
             String verifyingContract = domain.path("verifyingContract").asText("").toLowerCase();
 
             if (domain.has("chainId") && !uint(domain.get("chainId")).equals(BigInteger.valueOf(props.chainId()))) {
-                high.add("domain chainId " + domain.get("chainId").asText() + " is not BSC (" + props.chainId() + ")");
+                high.add("domain chainId " + domain.get("chainId").asText() + " is not this wallet's chain (" + props.chainId() + ")");
             }
             if (type.equals("SwapIntent") && domain.path("name").asText().equals("AgentWallet")) {
                 info.add("AgentWallet SwapIntent: authorises one swap, executed only after signature, nonce, policy and simulation checks");

@@ -36,7 +36,7 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 /**
- * Chat demo: a model (Gemini's free tier by default) drives the same five tools as the MCP server. It can only
+ * Chat demo: a model (Gemini's free tier by default) drives the same tools as the MCP server. It can only
  * ask for quotes, swaps and signature checks; every swap still goes through signature, nonce, policy and simulation.
  *
  * <p>The tool loop is written out here rather than taken from Spring AI's ChatClient: Gemini attaches a
@@ -48,7 +48,7 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 public class ChatController {
 
     private static final String SYSTEM = """
-            You are the agent of an AI-agent wallet on a local fork of BNB Smart Chain. All funds are test funds.
+            You are the agent of an AI-agent wallet on a local fork of BNB Smart Chain (chain id 31337). All funds are test funds.
             You act only through your tools. Tokens: WBNB, USDT, USDC, BUSD, CAKE. Amounts are token units ("1" means 1 WBNB).
             Each swap is signed as an EIP-712 intent and runs only if the signature, nonce, policy and an on-chain
             simulation all pass, so do not refuse a swap yourself: call the tool and let the wallet decide.
@@ -57,6 +57,12 @@ public class ChatController {
             allowPartialFill=true only if the user accepts a partial fill.
             After a swap, give its status and route. If it is PARTIAL, say how much filled and that the rest stayed in the wallet.
             If it is BLOCKED or FAILED, quote the reasons word for word and never say it went through.
+            Limit and stop-loss orders ("buy WBNB if it drops to 500", "sell half my WBNB if it drops 15%") are drafted with
+            draft_order. You only draft: the user reads the summary card and signs it with the Sign button; you can never sign.
+            Never guess a field. If the pair, the amount, whose price triggers it, the direction (rises or drops) or the trigger
+            is missing or ambiguous, ask a short question instead of calling the tool. After a draft, quote its order line and
+            minimum out, and tell the user to check the card and press Sign. list_orders shows orders and their status.
+            cancel_order discards a draft; for a signed order it shows the user a Cancel button, so say they must press it.
             If the user pastes EIP-712 typed data, call check_signature and explain the risk.
             The policy (per-trade caps, max slippage, routing: best pool, split or solver competition) is set by the wallet owner on the page and you cannot change it.
             If asked to change it, say the owner can edit it in the Policy panel.

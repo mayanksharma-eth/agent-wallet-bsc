@@ -3,6 +3,7 @@ package com.agentwallet;
 import java.math.BigInteger;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -17,6 +18,19 @@ public class Store {
 
     public record Transfer(String txHash, int logIndex, long blockNumber, String token, String fromAddr,
                            String toAddr, String amount) {}
+
+    /** One row of the orders table: the order as signed (raw values), plus where it stands. */
+    public record OrderRow(Long id, Instant createdAt, Instant updatedAt, String status, String orderType, String signer,
+                           String tokenIn, String tokenOut, String amountIn, String minAmountOut, String oracle,
+                           String triggerPrice, String direction, String nonce, long deadline, String signature,
+                           Long signedBlock, String txHash, String realizedOut, String reasons) {
+
+        public Order order() {
+            return new Order(signer, tokenIn, new BigInteger(amountIn), new BigInteger(nonce), deadline,
+                    Order.Type.valueOf(orderType), tokenOut, new BigInteger(minAmountOut), oracle, new BigInteger(triggerPrice),
+                    Order.Direction.valueOf(direction));
+        }
+    }
 
     private final JdbcClient jdbc;
 
@@ -53,6 +67,54 @@ public class Store {
 
     public List<Trade> trades(int limit) {
         return jdbc.sql("SELECT * FROM trades ORDER BY id DESC LIMIT ?").param(limit).query(Trade.class).list();
+    }
+
+    public long insertDraft(Order o) {
+        var keys = new GeneratedKeyHolder();
+        Instant now = Instant.now();
+        jdbc.sql("""
+                INSERT INTO orders (created_at, updated_at, status, order_type, signer, token_in, token_out, amount_in,
+                                    min_amount_out, oracle, trigger_price, direction, nonce, deadline)
+                VALUES (?, ?, 'DRAFT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")
+                .params(now, now, o.orderType().name(), o.signer(), o.tokenIn(), o.tokenOut(), o.amountIn().toString(),
+                        o.minAmountOut().toString(), o.oracle(), o.triggerPrice().toString(), o.direction().name(),
+                        o.nonce().toString(), o.deadline())
+                .update(keys, "id");
+        return keys.getKey().longValue();
+    }
+
+    public Optional<OrderRow> order(long id) {
+        return jdbc.sql("SELECT * FROM orders WHERE id = ?").param(id).query(OrderRow.class).optional();
+    }
+
+    public List<OrderRow> orders(int limit) {
+        return jdbc.sql("SELECT * FROM orders ORDER BY id DESC LIMIT ?").param(limit).query(OrderRow.class).list();
+    }
+
+    /** Signed orders still waiting to fill: what an order book would publish to solvers. */
+    public List<OrderRow> openOrders() {
+        return jdbc.sql("SELECT * FROM orders WHERE status IN ('OPEN', 'TRIGGERED') ORDER BY id").query(OrderRow.class).list();
+    }
+
+    /** DRAFT → OPEN. False if it was no longer a draft. */
+    public boolean signOrder(long id, String signature, long block) {
+        return jdbc.sql("UPDATE orders SET status = 'OPEN', signature = ?, signed_block = ?, updated_at = ? WHERE id = ? AND status = 'DRAFT'")
+                .params(signature, block, Instant.now(), id).update() == 1;
+    }
+
+    /** Moves an order to status only from one of the given statuses, so two writers can't undo each other. */
+    public boolean moveOrder(long id, List<String> from, String status, String txHash, String realizedOut, String reasons) {
+        return jdbc.sql("""
+                UPDATE orders SET status = :status, tx_hash = COALESCE(:txHash, tx_hash),
+                       realized_out = COALESCE(:realizedOut, realized_out), reasons = :reasons, updated_at = :now
+                WHERE id = :id AND status IN (:from)""")
+                .param("status", status).param("txHash", txHash).param("realizedOut", realizedOut)
+                .param("reasons", reasons).param("now", Instant.now()).param("id", id).param("from", from).update() == 1;
+    }
+
+    /** The latest word on an open order, e.g. why a triggered order is still waiting. */
+    public void noteOrder(long id, String reasons) {
+        jdbc.sql("UPDATE orders SET reasons = ?, updated_at = ? WHERE id = ?").params(reasons, Instant.now(), id).update();
     }
 
     /** Idempotent: re-indexing the same log is a no-op. */

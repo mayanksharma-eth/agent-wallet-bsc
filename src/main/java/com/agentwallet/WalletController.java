@@ -1,5 +1,7 @@
 package com.agentwallet;
 
+import com.agentwallet.Orders.OrderRequest;
+import com.agentwallet.Orders.OrderView;
 import com.agentwallet.SignatureGuard.Verdict;
 import com.agentwallet.Store.Trade;
 import com.agentwallet.Store.Transfer;
@@ -15,6 +17,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -39,16 +42,18 @@ public class WalletController {
     private final Chain chain;
     private final WalletProperties props;
     private final PolicyEngine policy;
+    private final Orders orders;
     private final byte[] ownerToken;
 
     public WalletController(WalletService wallet, SignatureGuard guard, Store store, Chain chain, WalletProperties props,
-                            PolicyEngine policy, @Value("${wallet.owner-token:}") String ownerToken) {
+                            PolicyEngine policy, Orders orders, @Value("${wallet.owner-token:}") String ownerToken) {
         this.wallet = wallet;
         this.guard = guard;
         this.store = store;
         this.chain = chain;
         this.props = props;
         this.policy = policy;
+        this.orders = orders;
         this.ownerToken = ownerToken.getBytes(StandardCharsets.UTF_8);
     }
 
@@ -63,10 +68,42 @@ public class WalletController {
      */
     @PutMapping("/wallet/policy")
     public ResponseEntity<?> updatePolicy(@RequestBody Policy p, @RequestHeader(value = "X-Owner-Token", required = false) String token) {
-        if (ownerToken.length > 0 && (token == null || !MessageDigest.isEqual(ownerToken, token.getBytes(StandardCharsets.UTF_8)))) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "only the wallet owner can change the policy: wrong or missing owner password"));
-        }
+        if (!owner(token)) return notOwner("change the policy");
         return ResponseEntity.ok(policy.update(p));
+    }
+
+    /** Drafts a limit or stop-loss order and returns its summary. Nothing is signed. */
+    @PostMapping("/orders")
+    public OrderView draftOrder(@RequestBody OrderRequest r) {
+        return orders.draft(r);
+    }
+
+    @GetMapping("/orders")
+    public List<OrderView> orders(@RequestParam(defaultValue = "20") int limit) {
+        return orders.list(limit);
+    }
+
+    /** The user's signature on a draft they have read. Not an agent tool. Needs X-Owner-Token when OWNER_TOKEN is set. */
+    @PostMapping("/orders/{id}/sign")
+    public ResponseEntity<?> signOrder(@PathVariable long id, @RequestHeader(value = "X-Owner-Token", required = false) String token) {
+        if (!owner(token)) return notOwner("sign an order");
+        return ResponseEntity.ok(orders.sign(id));
+    }
+
+    /** Discards a draft, or invalidates a signed order's Permit2 nonce on-chain. Not an agent tool for signed orders. */
+    @PostMapping("/orders/{id}/cancel")
+    public ResponseEntity<?> cancelOrder(@PathVariable long id, @RequestHeader(value = "X-Owner-Token", required = false) String token) {
+        if (!owner(token)) return notOwner("cancel an order");
+        return ResponseEntity.ok(orders.cancel(id));
+    }
+
+    private boolean owner(String token) {
+        return ownerToken.length == 0 || (token != null && MessageDigest.isEqual(ownerToken, token.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static ResponseEntity<Map<String, String>> notOwner(String what) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(Map.of("error", "only the wallet owner can " + what + ": wrong or missing owner password"));
     }
 
     @GetMapping("/wallet/balances")
@@ -110,5 +147,10 @@ public class WalletController {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, String>> badRequest(IllegalArgumentException e) {
         return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+    }
+
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<Map<String, String>> chainError(IllegalStateException e) {
+        return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("error", e.getMessage()));
     }
 }

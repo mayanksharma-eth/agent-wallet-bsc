@@ -7,6 +7,7 @@ import java.io.UncheckedIOException;
 import java.math.BigInteger;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.web3j.abi.FunctionEncoder;
 import org.web3j.abi.FunctionReturnDecoder;
@@ -14,29 +15,45 @@ import org.web3j.abi.datatypes.Function;
 import org.web3j.abi.datatypes.Type;
 import org.web3j.crypto.Credentials;
 import org.web3j.crypto.Keys;
+import org.web3j.crypto.RawTransaction;
+import org.web3j.crypto.TransactionEncoder;
 import org.web3j.protocol.Web3j;
+import org.web3j.protocol.core.DefaultBlockParameterName;
 import org.web3j.protocol.core.methods.request.Transaction;
 import org.web3j.protocol.core.methods.response.EthCall;
 import org.web3j.protocol.core.methods.response.EthEstimateGas;
 import org.web3j.protocol.core.methods.response.EthSendTransaction;
 import org.web3j.protocol.core.methods.response.TransactionReceipt;
 import org.web3j.protocol.exceptions.TransactionException;
-import org.web3j.tx.RawTransactionManager;
 import org.web3j.tx.response.PollingTransactionReceiptProcessor;
+import org.web3j.utils.Numeric;
 
-/** web3j plumbing: read calls, and simulate-then-send for writes. */
+/**
+ * web3j plumbing for one account: read calls, and simulate-then-send for writes. The wallet's is the Spring bean;
+ * the order solver makes its own, with its own key and a send path through the settlement RPC.
+ */
 @Component
 public class Chain {
 
     private final Web3j web3j;
+    private final Web3j sendVia;
+    private final Credentials credentials;
+    private final long chainId;
     private final String wallet;
-    private final RawTransactionManager txManager;
     private final PollingTransactionReceiptProcessor receipts;
 
+    @Autowired
     public Chain(Web3j web3j, Credentials credentials, WalletProperties props) {
+        this(web3j, credentials, props.chainId(), web3j);
+    }
+
+    /** @param sendVia where signed transactions go; reads, simulation, nonces and receipts use web3j */
+    public Chain(Web3j web3j, Credentials credentials, long chainId, Web3j sendVia) {
         this.web3j = web3j;
+        this.sendVia = sendVia;
+        this.credentials = credentials;
+        this.chainId = chainId;
         this.wallet = Keys.toChecksumAddress(credentials.getAddress());
-        this.txManager = new RawTransactionManager(web3j, credentials, props.chainId());
         this.receipts = new PollingTransactionReceiptProcessor(web3j, 500, 240);   // up to 2 min: a fork fetching cold state can be slow to mine
     }
 
@@ -82,7 +99,13 @@ public class Chain {
         BigInteger gasLimit = gas.getAmountUsed().multiply(BigInteger.valueOf(12)).divide(BigInteger.TEN);
         BigInteger gasPrice = web3j.ethGasPrice().send().getGasPrice();
 
-        EthSendTransaction sent = txManager.sendTransaction(gasPrice, gasLimit, to, data, BigInteger.ZERO);
+        EthSendTransaction sent;
+        synchronized (this) {   // one nonce per transaction: the wallet's swaps and its order approvals share this account
+            BigInteger nonce = web3j.ethGetTransactionCount(wallet, DefaultBlockParameterName.PENDING).send().getTransactionCount();
+            byte[] signed = TransactionEncoder.signMessage(
+                    RawTransaction.createTransaction(nonce, gasPrice, gasLimit, to, BigInteger.ZERO, data), chainId, credentials);
+            sent = sendVia.ethSendRawTransaction(Numeric.toHexString(signed)).send();
+        }
         if (sent.hasError()) throw new TransactionException("send failed: " + sent.getError().getMessage());
         TransactionReceipt receipt = receipts.waitForTransactionReceipt(sent.getTransactionHash());
         if (!receipt.isStatusOK()) throw new TransactionException("transaction " + receipt.getTransactionHash() + " reverted");
@@ -95,6 +118,32 @@ public class Chain {
             return web3j.ethGetTransactionReceipt(hash).send().getTransactionReceipt();
         } catch (IOException e) {
             return Optional.empty();
+        }
+    }
+
+    /** Deployed bytecode at an address, "0x" for none. */
+    public String code(String address) {
+        try {
+            return web3j.ethGetCode(address, LATEST).send().getCode();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** The latest block's timestamp: what Permit2 checks a deadline against, ahead of the wall clock on a time-warped fork. */
+    public long time() {
+        try {
+            return web3j.ethGetBlockByNumber(LATEST, false).send().getBlock().getTimestamp().longValueExact();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public long blockNumber() {
+        try {
+            return web3j.ethBlockNumber().send().getBlockNumber().longValueExact();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 

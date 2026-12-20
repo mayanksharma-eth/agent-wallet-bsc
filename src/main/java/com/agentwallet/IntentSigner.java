@@ -16,9 +16,11 @@ import org.web3j.crypto.Sign;
 import org.web3j.utils.Numeric;
 
 /**
- * EIP-712 signing and recovery for {@link SwapIntent}.
- * Domain: {name: "AgentWallet", version: "1", chainId}. Any change to any field changes the digest,
+ * EIP-712 signing and recovery for {@link SwapIntent}, and signing for {@link Order}.
+ * SwapIntent domain: {name: "AgentWallet", version: "1", chainId}. Any change to any field changes the digest,
  * so the recovered signer no longer matches the wallet.
+ * An Order is a Permit2 PermitWitnessTransferFrom with the Order as its witness, domain {name: "Permit2", chainId,
+ * verifyingContract: Permit2}; Permit2 checks it on-chain when a solver fills the order.
  */
 @Component
 public class IntentSigner {
@@ -27,10 +29,19 @@ public class IntentSigner {
     static final String INTENT_TYPE = "SwapIntent(address tokenIn,address tokenOut,uint256 amountIn,"
             + "uint256 minAmountOut,uint256 nonce,uint256 deadline,bool allowPartialFill)";
 
+    /** Uniswap's Permit2: the same address on every chain, so only the chain id keeps a fork signature off mainnet. */
+    static final String PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+    static final String ORDER_TYPE = "Order(uint8 orderType,address tokenOut,uint256 minAmountOut,address oracle,"
+            + "uint256 triggerPrice,uint8 direction)";
+    static final String TOKEN_PERMISSIONS_TYPE = "TokenPermissions(address token,uint256 amount)";
+    static final String PERMIT_WITNESS_TYPE = "PermitWitnessTransferFrom(TokenPermissions permitted,address spender,"
+            + "uint256 nonce,uint256 deadline,Order witness)" + ORDER_TYPE + TOKEN_PERMISSIONS_TYPE;
+
     private static final byte[] INTENT_TYPEHASH = keccak(INTENT_TYPE);
 
     private final ECKeyPair key;
     private final byte[] domainSeparator;
+    private final byte[] permit2Domain;
 
     @Autowired
     public IntentSigner(WalletProperties props, Credentials credentials) {
@@ -41,6 +52,24 @@ public class IntentSigner {
         this.key = credentials.getEcKeyPair();
         this.domainSeparator = Hash.sha3(concat(
                 keccak(DOMAIN_TYPE), keccak("AgentWallet"), keccak("1"), word(BigInteger.valueOf(chainId))));
+        this.permit2Domain = Hash.sha3(concat(keccak("EIP712Domain(string name,uint256 chainId,address verifyingContract)"),
+                keccak("Permit2"), word(BigInteger.valueOf(chainId)), word(Numeric.toBigInt(PERMIT2))));
+    }
+
+    /** keccak256(0x1901 ‖ Permit2 domain ‖ hashStruct(PermitWitnessTransferFrom)), with spender the settlement contract. */
+    public byte[] orderDigest(Order o, String spender) {
+        byte[] witness = Hash.sha3(concat(keccak(ORDER_TYPE), word(BigInteger.valueOf(o.orderType().ordinal())),
+                word(Numeric.toBigInt(o.tokenOut())), word(o.minAmountOut()), word(Numeric.toBigInt(o.oracle())),
+                word(o.triggerPrice()), word(BigInteger.valueOf(o.direction().ordinal()))));
+        byte[] permitted = Hash.sha3(concat(keccak(TOKEN_PERMISSIONS_TYPE), word(Numeric.toBigInt(o.tokenIn())), word(o.amountIn())));
+        byte[] structHash = Hash.sha3(concat(keccak(PERMIT_WITNESS_TYPE), permitted, word(Numeric.toBigInt(spender)),
+                word(o.nonce()), word(BigInteger.valueOf(o.deadline())), witness));
+        return Hash.sha3(concat(new byte[] {0x19, 0x01}, permit2Domain, structHash));
+    }
+
+    public String signOrder(Order o, String spender) {
+        Sign.SignatureData s = Sign.signMessage(orderDigest(o, spender), key, false);
+        return Numeric.toHexString(concat(s.getR(), s.getS(), s.getV()));
     }
 
     /** keccak256(0x1901 ‖ domainSeparator ‖ hashStruct(intent)). */

@@ -35,3 +35,28 @@ CREATE TABLE IF NOT EXISTS transfers (
   amount       VARCHAR(80) NOT NULL,
   PRIMARY KEY (tx_hash, log_index)
 );
+
+-- Limit and stop-loss orders. DRAFT until the user signs; then OPEN → TRIGGERED → FILLED, or CANCELLED / EXPIRED.
+-- Amounts and prices are raw on-chain values as signed (see Order.java); the summary is derived from them.
+CREATE TABLE IF NOT EXISTS orders (
+  id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+  created_at     TIMESTAMP WITH TIME ZONE NOT NULL,
+  updated_at     TIMESTAMP WITH TIME ZONE NOT NULL,
+  status         VARCHAR(10) NOT NULL,
+  order_type     VARCHAR(10) NOT NULL,
+  signer         VARCHAR(42) NOT NULL,
+  token_in       VARCHAR(42) NOT NULL,
+  token_out      VARCHAR(42) NOT NULL,
+  amount_in      VARCHAR(80) NOT NULL,
+  min_amount_out VARCHAR(80) NOT NULL,
+  oracle         VARCHAR(42) NOT NULL,
+  trigger_price  VARCHAR(80) NOT NULL,
+  direction      VARCHAR(5)  NOT NULL,
+  nonce          VARCHAR(80) NOT NULL,
+  deadline       BIGINT      NOT NULL,
+  signature      VARCHAR(132),
+  signed_block   BIGINT,
+  tx_hash        VARCHAR(66),
+  realized_out   VARCHAR(80),
+  reasons        VARCHAR(1000)
+);

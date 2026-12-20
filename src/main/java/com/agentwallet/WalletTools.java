@@ -1,5 +1,7 @@
 package com.agentwallet;
 
+import com.agentwallet.Orders.OrderRequest;
+import com.agentwallet.Orders.OrderView;
 import com.agentwallet.SignatureGuard.Verdict;
 import com.agentwallet.Store.Trade;
 import com.agentwallet.WalletService.QuoteView;
@@ -17,11 +19,13 @@ public class WalletTools {
     private final WalletService wallet;
     private final SignatureGuard guard;
     private final Store store;
+    private final Orders orders;
 
-    public WalletTools(WalletService wallet, SignatureGuard guard, Store store) {
+    public WalletTools(WalletService wallet, SignatureGuard guard, Store store, Orders orders) {
         this.wallet = wallet;
         this.guard = guard;
         this.store = store;
+        this.orders = orders;
     }
 
     @Tool(name = "quote_swap", description = "Quote a swap on BNB Smart Chain across every pool of the wallet's DEXes (PancakeSwap and "
@@ -69,5 +73,49 @@ public class WalletTools {
     @Tool(name = "get_trades", description = "Recent swap attempts, newest first: FILLED, PARTIAL, BLOCKED or FAILED with reasons and tx hashes.")
     public List<Trade> getTrades(@ToolParam(required = false, description = "how many; default 20") Integer limit) {
         return store.trades(limit == null ? 20 : limit);
+    }
+
+    @Tool(name = "draft_order", description = "Draft a limit or stop-loss order. Drafts only: nothing is signed and nothing moves. "
+            + "The user reviews the returned summary and signs it themselves with the Sign button on the page; you cannot sign. "
+            + "The order fills later, when the oracle's TWAP price reaches the trigger, at no less than its signed minimum out. "
+            + "Every field must come from what the user said: if the pair, amount, whose price, the direction (rises or drops) "
+            + "or the trigger is missing or unclear, ask the user instead of calling this. The wallet refuses a draft with a reason "
+            + "if a field is invalid, the trigger is already met, or the pair has no allowlisted oracle pool.")
+    public Map<String, Object> draftOrder(
+            @ToolParam(description = "LIMIT or STOP_LOSS") String orderType,
+            @ToolParam(description = "token to sell: WBNB, USDT, USDC, BUSD, CAKE") String tokenIn,
+            @ToolParam(description = "token to buy: WBNB, USDT, USDC, BUSD, CAKE") String tokenOut,
+            @ToolParam(description = "amount of tokenIn in token units, e.g. \"0.5\", or a share of the balance, e.g. \"50%\"") String amount,
+            @ToolParam(description = "the token whose price triggers the order: tokenIn or tokenOut (for \"buy WBNB if it drops "
+                    + "to 500\" it is WBNB)") String priceToken,
+            @ToolParam(description = "\"rises\" or \"drops\": the order fills when priceToken's price rises to the trigger or drops to it") String direction,
+            @ToolParam(required = false, description = "priceToken's trigger price in the other token, e.g. \"500\"; give this or "
+                    + "triggerChangePercent") String triggerPrice,
+            @ToolParam(required = false, description = "a move from the current price in percent, e.g. \"15\" with direction drops "
+                    + "for \"if it drops 15%\"; give this or triggerPrice") String triggerChangePercent,
+            @ToolParam(required = false, description = "how far under the trigger price the fill may land, in basis points. Only if "
+                    + "the user says; the default is the policy's max slippage for LIMIT and the stop-loss default for STOP_LOSS") Integer slippageBps,
+            @ToolParam(required = false, description = "hours until the order expires; default 168 (7 days), at most 720") Integer expiresInHours) {
+        OrderView v = orders.draft(new OrderRequest(orderType, tokenIn, tokenOut, amount, priceToken, direction, triggerPrice,
+                triggerChangePercent, slippageBps, expiresInHours));
+        return Map.of("order", v, "next", "Show the user this summary in your own short words, quoting the order line. "
+                + "They sign it with the Sign button on the page; until then it is only a draft.");
+    }
+
+    @Tool(name = "list_orders", description = "The wallet's limit and stop-loss orders, newest first: DRAFT, OPEN, TRIGGERED, FILLED, "
+            + "CANCELLED or EXPIRED, with each order's summary, fill transaction and reasons.")
+    public List<OrderView> listOrders(@ToolParam(required = false, description = "how many; default 20") Integer limit) {
+        return orders.list(limit == null ? 20 : limit);
+    }
+
+    @Tool(name = "cancel_order", description = "Cancel an order by id. A draft is discarded at once. A signed order needs the user: "
+            + "this returns it with a Cancel button for the user to press, which invalidates its Permit2 nonce on-chain.")
+    public Map<String, Object> cancelOrder(@ToolParam(description = "the order id") Long id) {
+        OrderView v = orders.get(id);
+        if (v.status().equals("DRAFT")) return Map.of("order", orders.cancel(id), "next", "The draft is discarded.");
+        if (!v.status().equals("OPEN") && !v.status().equals("TRIGGERED")) {
+            return Map.of("order", v, "next", "Nothing to cancel: the order is already " + v.status() + ".");
+        }
+        return Map.of("order", v, "next", "Ask the user to press Cancel order on the page. Until they do, the order stays open.");
     }
 }

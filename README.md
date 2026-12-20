@@ -1,6 +1,6 @@
 # Agent Wallet (BSC)
 
-Intent-based, policy-guarded swap execution for AI agents on BNB Smart Chain.
+Intent-based, policy-guarded swaps, limit orders and stop-losses for AI agents on BNB Smart Chain.
 Java 21 · Spring Boot 3.4 · web3j · Spring AI MCP · PancakeSwap + Uniswap (V2/V3)
 
 ## Why this exists
@@ -18,7 +18,7 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
                 │ MCP over SSE  /sse                             │ REST  /api
                 ▼                                                ▼
  ┌──────────────────────────────── Agent Wallet (Spring Boot) ────────────────────────────────┐
- │  WalletTools (5 @Tool methods)                      WalletController                       │
+ │  WalletTools (8 @Tool methods)                      WalletController                       │
  │              └──────────────────────┬──────────────────────┘                               │
  │                               WalletService                                                │
  │  sign     quote every pool ─► solvers bid ─► SwapIntent{tokenIn, tokenOut, amountIn,       │
@@ -29,10 +29,14 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
  │  Solver           single pool · per-DEX split · cross-DEX split; best bid after leg cost   │
  │  SignatureGuard   risk-scores EIP-712 payloads before the agent signs them                 │
  │  TransferIndexer  ERC-20 Transfer logs ─► H2 (MERGE INTO … KEY), polled every 3s           │
+ │                                                                                            │
+ │  Orders           draft (agent) ─► user signs Permit2 + Order witness ─► status            │
+ │  OrderSolver      own key; bids, then fill() via SETTLEMENT_RPC_URL once TWAP is met       │
  └──────────────────────────────────────────┬─────────────────────────────────────────────────┘
                                             │ web3j JSON-RPC
                                             ▼
-      BSC, chain 56 (Anvil fork): PancakeSwap V2 + V3 · Uniswap V2 + V3 (routers and QuoterV2s)
+      BSC fork as chain 31337 (Anvil): PancakeSwap V2 + V3 · Uniswap V2 + V3 · Permit2
+      MandateOrders (contracts/src): Permit2 pull ─► TWAP trigger ─► legs ─► signer's balance ≥ min
 ```
 
 | File | Role |
@@ -47,6 +51,9 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
 | [`TransferIndexer`](src/main/java/com/agentwallet/TransferIndexer.java) | Transfer log poller |
 | [`WalletTools`](src/main/java/com/agentwallet/WalletTools.java) | MCP tools |
 | [`ChatController`](src/main/java/com/agentwallet/ChatController.java) and [`index.html`](src/main/resources/static/index.html) | Chat demo: Gemini calling the same tools, drawn live |
+| [`Orders`](src/main/java/com/agentwallet/Orders.java) and [`Order`](src/main/java/com/agentwallet/Order.java) | Limit and stop-loss orders: draft, sign (on the user's click), cancel, index status, exact Permit2 allowances |
+| [`OrderSolver`](src/main/java/com/agentwallet/OrderSolver.java) | Watches open orders, lets the solvers bid, sends `fill` through the settlement RPC |
+| [`MandateOrders.sol`](contracts/src/MandateOrders.sol) | The settlement contract: Permit2 witness transfer, TWAP trigger, allowlisted oracle pools and routers, balance-delta minimum |
 | [`Progress`](src/main/java/com/agentwallet/Progress.java) | Reports each wallet stage to a chat turn as it happens; does nothing for REST and MCP |
 
 ## How the wallet guard works
@@ -55,7 +62,7 @@ The agent never gets a raw "send transaction" tool. It can read balances and quo
 
 ### 1. Swaps: sign an intent, then execute it
 
-**Sign** (the `swap` tool, or `POST /api/intents`). The wallet quotes every pool it knows and lets the solvers bid (see [Routing](#2-routing-every-pool-solver-bids-splits-and-partial-fills)). It builds a `SwapIntent` with `minAmountOut` set to the winning plan's output minus the requested slippage, or to the agent's own limit. The intent also gets a random 64-bit nonce, a deadline 5 minutes ahead and `allowPartialFill`, and the wallet signs it as EIP-712 typed data (domain `AgentWallet`, version `1`, chain 56).
+**Sign** (the `swap` tool, or `POST /api/intents`). The wallet quotes every pool it knows and lets the solvers bid (see [Routing](#2-routing-every-pool-solver-bids-splits-and-partial-fills)). It builds a `SwapIntent` with `minAmountOut` set to the winning plan's output minus the requested slippage, or to the agent's own limit. The intent also gets a random 64-bit nonce, a deadline 5 minutes ahead and `allowPartialFill`, and the wallet signs it as EIP-712 typed data (domain `AgentWallet`, version `1`, chain 31337).
 
 **Execute** (the same `swap` tool, or `POST /api/intents/execute`). The signature is checked first, and a bad signature stops the trade there. Any change to a signed field changes the EIP-712 digest, so the signature recovers a different address:
 
@@ -117,19 +124,54 @@ Most wallet drainers need a single Permit or Permit2 signature: it grants spendi
 
 | Risk | When |
 |---|---|
-| HIGH | The domain `chainId` is not 56, an `amount` or `value` is unlimited (≥ 2¹⁶⁰ − 1), the `spender` is not one of the wallet's DEX routers, or the payload cannot be parsed |
+| HIGH | The domain `chainId` is not the wallet's chain (31337), an `amount` or `value` is unlimited (≥ 2¹⁶⁰ − 1), the `spender` is not one of the wallet's DEX routers, or the payload cannot be parsed |
 | MEDIUM | Any Permit or Permit2 message, an `expiration`, `deadline` or `sigDeadline` more than 30 days away, or typed data it does not recognise |
 | LOW | The wallet's own `SwapIntent` |
 
 The guard is advisory. The service has no tool that signs arbitrary typed data, so an agent cannot sign a Permit2 through it at all. The check is for requests the agent receives somewhere else, before it signs them.
+
+### 4. Limit and stop-loss orders
+
+An order sells `amountIn` of one token for another when a price is reached. The order may wait days, and the wallet is not involved when it fills. So the checks that `WalletService` makes for a swap are made by a contract, [`MandateOrders`](contracts/src/MandateOrders.sol), on every fill. [ARCHITECTURE_INVARIANTS.md](ARCHITECTURE_INVARIANTS.md) lists each one with its test.
+
+**Draft (agent).** The agent calls `draft_order` with only what the user said: type, pair, amount (or a share of the balance), which token's price, `rises` or `drops`, and a trigger price or percent move. If any of these is missing or unclear, the agent asks the user. If a draft is invalid, the wallet refuses it with a reason, for example when the trigger is already met, the pair has no allowlisted oracle pool, or the amount is over the per-trade cap. Nothing is signed at this point. The page shows the draft as a card, with what the user asked for next to what will be signed:
+
+```
+Order      Stop-loss: sell 1 WBNB for USDT if WBNB drops to 440.977 USDT
+Signed as  fill when the 10-min TWAP of USDT per WBNB is at or below 440.977 (direction BELOW, triggerPrice 440976611126454335854)
+Min out    418.927780570131619061 USDT (5% under the trigger price)
+Expires    2026-12-26T17:44:17Z
+Price now  WBNB is 449.976 USDT (10-min TWAP)
+Oracle     0x6fe9E9de56356F7eDBfcBB29FAB7cd69471a4869 (10-min TWAP)
+```
+
+The signed price is always `tokenOut` per `tokenIn`. So "buy WBNB with USDT if WBNB drops to 500" is signed as "fill when WBNB per USDT is at or above 0.002". The `Order` line translates it back.
+
+**Sign (user).** The user presses **Sign order**, or calls `POST /api/orders/{id}/sign`. No agent tool can do this. The wallet signs a Permit2 `PermitWitnessTransferFrom`: the permit covers token, amount, nonce and deadline, the `Order` witness covers the rest, and the spender is `MandateOrders`. The wallet's Permit2 allowance is then set to exactly what its open orders can pull.
+
+**Trigger.** `LIMIT` orders use a 30-minute TWAP from the oracle pool. `STOP_LOSS` orders use a shorter one (`wallet.orders.stop-loss-twap-seconds`, 5 to 10 minutes, default 10), so they react to a crash within minutes, while a one-block spike still can't fire them. Stop-losses also get their own slippage: the default is `stop-loss-slippage-bps` (3%), the user can set up to `max-stop-loss-slippage-bps` (10%), and the card shows it before signing. Limit orders default to the policy's max slippage. Oracle pools come from `wallet.orders.oracle-pools`, a list of deep V3 pools that is fixed in the contract at deployment.
+
+**Fill (solver).** [`OrderSolver`](src/main/java/com/agentwallet/OrderSolver.java) runs in the app with its own key. Every 5 s it checks each open order's trigger with the contract's own `triggered()` view and lets the solvers compete across every pool. It then sends `fill(order, signature, legs)` through `wallet.orders.settlement-rpc-url`, so a real deployment can use a private relay. In one call the contract:
+1. checks the TWAP trigger;
+2. pulls `amountIn` through Permit2, which checks the signature, the nonce and the deadline;
+3. swaps each leg on an allowlisted router, paying the signer directly;
+4. reverts unless the signer's own balance went up by at least `minAmountOut`.
+
+The solver supplies only the route.
+
+**Cancel (user).** A draft is just discarded. A signed order is cancelled on-chain with Permit2's `invalidateUnorderedNonces`, through the **Cancel order** button or `POST /api/orders/{id}/cancel`. The agent's `cancel_order` tool discards drafts, and for a signed order it asks the user to press the button.
+
+**Status.** The indexer moves each order through `DRAFT → OPEN → TRIGGERED → FILLED | CANCELLED | EXPIRED` based on chain data: `Filled` events, the Permit2 nonce bitmap, block time and the trigger.
+
+On the local fork, a 1 WBNB stop-loss with a 2% trigger and 5% slippage was signed, leaving a Permit2 allowance of exactly 1e18. WBNB was then pushed 4% down in the Uniswap oracle pool, and ten minutes of fork time were added. The solver filled the order through the PancakeSwap V3 0.01% pool, which the crash had not touched: **450.998 USDT** against a signed minimum of 418.928. Afterwards the Permit2 allowance was 0, and the contract and solver held no tokens. A limit order was then signed and cancelled, which left the allowance at 0 again. A 1-hour order turned `EXPIRED` once fork time passed its deadline.
 
 ## Quickstart
 
 Prerequisites: Java 21, Maven, [Foundry](https://getfoundry.sh) (`anvil`, `cast`) and `jq`.
 
 ```bash
-# 1. Fork BSC mainnet locally (chain id 56)
-anvil --fork-url https://bsc-rpc.publicnode.com --chain-id 56
+# 1. Fork BSC mainnet locally, as chain 31337 so no signature made on the fork is valid on mainnet (chain 56)
+anvil --fork-url https://bsc-rpc.publicnode.com --chain-id 31337
 
 # 2. Build and run (binds to 127.0.0.1:8080)
 mvn -B package
@@ -143,7 +185,7 @@ The fork RPC has to serve recent state. `https://bsc-dataseed.bnbchain.org` answ
 
 ## Demo
 
-This is real output of `./demo/demo.sh` against an Anvil fork of BSC mainnet on 2026-12-19 (the swap landed in block 140,146,482). The wallet already held WBNB and USDT from earlier test swaps on that fork, so step 2's balances don't start at zero.
+This is real output of `./demo/demo.sh` against an Anvil fork of BSC mainnet on 2026-12-19 (the swap landed in block 140,146,482). It was recorded before the fork moved to chain id 31337, so step 1 still shows `"chainId": 56`. The wallet already held WBNB and USDT from earlier test swaps on that fork, so step 2's balances don't start at zero.
 
 | Step | Result |
 |---|---|
@@ -391,14 +433,14 @@ The page has a button for each. To see a large split, raise the WBNB cap in the 
 
 | Container | What it does |
 |---|---|
-| `anvil` | The BSC fork (chain id 56), on the compose network only |
+| `anvil` | The BSC fork (chain id 31337), on the compose network only |
 | `app` | This service, with an H2 trade history on a volume |
 | `keeper` | [`deploy/keeper.sh`](deploy/keeper.sh): every `RESET_MINUTES` (default 45) it re-forks at the latest block with `anvil_reset`, tops the demo wallet up to 10 WBNB and warms the main pools. The free fork RPC keeps about an hour of state, and visitors always find a funded, clean wallet |
 | `caddy` | HTTPS on ports 80 and 443 for `DOMAIN`, with a Let's Encrypt certificate it fetches itself |
 
 Two settings exist for strangers:
 
-- **Owner password.** With `OWNER_TOKEN` set, `PUT /api/wallet/policy` needs it in the `X-Owner-Token` header. The Policy panel asks for it once per tab. Visitors can swap, but only you can change the caps.
+- **Owner password.** With `OWNER_TOKEN` set, changing the policy and signing or cancelling an order need it in the `X-Owner-Token` header. The page asks for it once per tab. Visitors can swap and have the agent draft orders, but only you can change the caps or sign an order.
 - **Chat limit.** Each visitor gets `CHAT_PER_MINUTE` messages a minute (default 6) to protect your Gemini free-tier quota. The visitor's address comes from Caddy's `X-Forwarded-For`, which Caddy sets itself, so a client can't fake it.
 
 To deploy:
@@ -422,6 +464,10 @@ A swap that is in flight when the keeper resets the fork fails, and trade histor
 | POST | `/api/intents/execute` `{intent, signature}` | Run the checks above, then swap |
 | GET | `/api/trades` | Audit log: FILLED, PARTIAL, BLOCKED and FAILED attempts |
 | POST | `/api/signatures/check` (raw EIP-712 JSON) | `LOW` / `MEDIUM` / `HIGH` with reasons |
+| POST | `/api/orders` `{orderType, tokenIn, tokenOut, amount, priceToken, direction, triggerPrice \| triggerChangePercent, slippageBps?, expiresInHours?}` | Draft a LIMIT or STOP_LOSS order and return its summary (nothing is signed) |
+| POST | `/api/orders/{id}/sign` | The user's signature on a draft they have read. Needs `X-Owner-Token` when `OWNER_TOKEN` is set |
+| POST | `/api/orders/{id}/cancel` | Discard a draft, or invalidate a signed order's Permit2 nonce on-chain. Same header rule |
+| GET | `/api/orders` | Orders, newest first, with status, summary, fill transaction and reasons |
 | POST | `/api/chat` `{conversationId, message}` | Chat demo: streams the turn as Server-Sent Events (`think`, `tool`, `step`, `tool_done`, then `done` with the reply and swap attempts, or `error`) |
 
 Large integers in an intent are JSON strings, so no client rounds them through a double.
@@ -437,6 +483,9 @@ The service runs a Spring AI MCP server over SSE at `http://127.0.0.1:8080/sse`.
 | `check_signature` | Risk-score an EIP-712 payload before signing it |
 | `get_balances` | BNB and token balances |
 | `get_trades` | Recent attempts with reasons |
+| `draft_order` | Draft a limit or stop-loss order for the user to review and sign. It never signs |
+| `list_orders` | Orders and their status |
+| `cancel_order` | Discard a draft; for a signed order, ask the user to press Cancel |
 
 Claude Desktop launches local stdio servers, so it reaches an SSE server through the [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) bridge (needs Node.js). Start Anvil and the service, then add this to `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS (`%APPDATA%\Claude\claude_desktop_config.json` on Windows) and restart Claude Desktop:
 
@@ -485,15 +534,29 @@ Not added: BiSwap, ApeSwap, MDEX and THENA. The BiSwap, ApeSwap and MDEX routers
 ## Tests
 
 ```bash
-mvn -B test   # 16 tests, no Spring context, no network
+mvn -B test   # 24 tests, no Spring context, no network
 ```
 
 - **`IntentSignerTest`:** sign→recover roundtrip; a fixed vector from Foundry's `cast wallet sign --data`, which is an independent EIP-712 implementation; and each of the seven fields tampered, each recovering a different address.
 - **`PolicyEngineTest`:** a clean intent passes; over cap, expired deadline, too much slippage and replayed nonce are each blocked with the exact reason. A policy update raises the cap, and invalid updates (unknown token, negative cap, slippage over 100%, unknown routing mode) are rejected without changing it.
+- **`OrdersTest`:** what the user says against what is signed. Direction and signed price for both tokens, including the inverted case ("buy WBNB if it drops to 500" is signed as WBNB per USDT at or above 0.002); the minimum out; when a trigger is met; the summary's human and signed lines; and `fill` calldata against `cast calldata`. `IntentSignerTest` also checks an order's Permit2 witness signature against `cast wallet sign --data`.
 - **`SignatureGuardTest`:** [`demo/permit2-drainer.json`](demo/permit2-drainer.json) is HIGH, and an AgentWallet SwapIntent is LOW.
 - **`SolverTest`:** two constant-product pools on different DEXes. A 0.1 WBNB trade stays in one pool because a split doesn't pay for its extra leg. 100 WBNB splits 50/50 with every wei routed, and `best` mode never splits. A limit price fills only the parts that pay it (40 of 100 WBNB), and a limit above every price fills nothing.
 
 CI runs `mvn -B test` on every push.
+
+The contract has 18 Forge tests on a BSC fork. They need an RPC, so CI doesn't run them:
+
+```bash
+anvil --fork-url https://bsc-rpc.publicnode.com --chain-id 31337 &   # forking the public RPC directly gave inconsistent pool state
+cd contracts && forge test --fork-url http://127.0.0.1:8545 -j 1
+./export.sh   # after changing the contract: writes src/main/resources/MandateOrders.bin for the app
+```
+
+- **Both directions for both order types.** LIMIT and STOP_LOSS, ABOVE and BELOW, with WBNB as `tokenIn` (the price is the inverse of the pool's) or as `tokenOut`. Each test moves the pool price, checks that the order can't fill before the TWAP catches up, waits out the window and fills through three DEXes. It also checks the signer received at least the minimum, the solver and contract hold nothing, and the Permit2 allowance is 0.
+- **Can't be triggered or filled improperly.** The price is not reached. A one-block −20% spike can't fire a stop-loss. A fake pool or a thin real pool as the oracle is refused. A changed trigger or minimum fails the signature. A sandwich pushes the fill under the minimum and reverts it. Routing to a non-router, or legs that don't add up, reverts.
+- **Can't be reused.** Expired, replayed, cancelled, and a fork signature checked under mainnet's chain id 56: each reverts.
+- **A fast crash.** WBNB drops through the trigger. The 10-minute stop-loss fills at or above its floor, a 1% floor reverts, and a 30-minute limit order isn't triggered yet.
 
 ## Known limits
 
@@ -503,7 +566,11 @@ CI runs `mvn -B test` on every push.
 - **Single-hop pools only.** Each leg is one V2 pair or one V3 pool. There are no multi-hop paths (CAKE → WBNB → USDT), no PancakeSwap StableSwap or Infinity, no Uniswap V4 and no aggregator APIs.
 - **Splits and partial fills work in tenths of the amount,** and the leg cost is a flat 3 bps per extra leg, not a gas estimate.
 - **A cold fork is slow to quote.** Anvil fetches each storage slot a quote reads from the upstream RPC, so the first quote for a pair takes seconds; `demo/chat-demo.sh` and the keeper warm the main pairs, and a synced node answers in milliseconds. V3 quotes pass a price limit of half or double the pool's price: without one, a quote through a nearly empty pool scans to the end of the tick range, which took 160 s on a cold fork and stalled mining for everyone else. A pool that can't take the whole amount within that limit is skipped, as is one that doesn't answer in 60 s.
-- **Slippage is checked against the pool's own spot quote.** There is no TWAP or oracle, so a manipulated pool shifts both sides. On mainnet, transactions would go through the public mempool with no private relay.
+- **Swap slippage is checked against the pool's own spot quote.** Swaps use no TWAP or oracle, so a manipulated pool shifts both sides, and on mainnet they would go through the public mempool. Order triggers use a TWAP, and fills go through `SETTLEMENT_RPC_URL`.
+- **Orders fill all or nothing,** only on pairs with an allowlisted oracle pool (there is none for WBNB/BUSD). The solver runs in-process and takes no fee.
+- **A stop-loss won't fill below its floor.** If the price gaps through the trigger and keeps falling past `minAmountOut`, the order waits, and fills only if the price comes back above the floor. A wider stop-loss slippage makes it more likely to fill.
+- **Changing the oracle pools, routers or stop-loss window deploys a new contract.** Orders already signed for the old address can't be filled by the app. Cancel them or let them expire.
+- **The public demo re-forks.** After a reset, open orders are still valid: the app redeploys the contract at the same address and approves Permit2 again. The transactions of earlier fills are gone from the new fork.
 - **Caps are per trade, in token units.** There are no daily or rolling limits and no USD-denominated caps.
 - **A failed swap still burns its nonce.** This is deliberate (fail closed): the agent signs a new intent.
 - **SignatureGuard knows only the Permit / Permit2 family and its own intents.** Any other typed data is MEDIUM ("unrecognised"). It does not decode `personal_sign`, Seaport orders or `setApprovalForAll` transactions.

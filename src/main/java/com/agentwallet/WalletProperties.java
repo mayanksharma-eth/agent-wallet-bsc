@@ -13,7 +13,19 @@ public record WalletProperties(
         String privateKey,
         List<Dex> dexes,
         Map<String, Token> tokens,
-        Policy policy) {
+        Policy policy,
+        Orders orders) {
+
+    /**
+     * Limit and stop-loss orders, settled by the MandateOrders contract.
+     * settlementRpcUrl: where solvers send fills: a private RPC, so a fill never waits in the public mempool.
+     * solverKey: the solver's own key; it pays gas and can only route, never change a signed order.
+     * stopLossTwapSeconds: the stop-loss oracle window, 300 to 600 (limit orders use 30 minutes).
+     * stopLossSlippageBps / maxStopLossSlippageBps: default and largest floor below the trigger price for a stop-loss.
+     * oraclePools: the deep V3 pools a trigger may read. The contract is deployed with this list and rejects any other.
+     */
+    public record Orders(String settlementRpcUrl, String solverKey, int stopLossTwapSeconds, int stopLossSlippageBps,
+                         int maxStopLossSlippageBps, List<String> oraclePools) {}
 
     /**
      * One DEX the wallet may route through. Its router is the only contract the wallet approves or calls for it.

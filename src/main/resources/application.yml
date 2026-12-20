@@ -50,7 +50,9 @@ chat:
 wallet:
   rpc-url: ${RPC_URL:http://127.0.0.1:8545}
   owner-token: ${OWNER_TOKEN:}   # set on a public server: policy changes then need it in the X-Owner-Token header
-  chain-id: 56
+  # Anvil runs the BSC fork as chain 31337, not 56: EIP-712 domains carry the chain id, so a signature made on the fork
+  # (an intent, or a Permit2 order whose Permit2 has the same address on mainnet) is worthless on BSC mainnet.
+  chain-id: 31337
   # Anvil account #0. A publicly known test key: fork only, never mainnet.
   private-key: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
   # Every pool the wallet may route through. A router here is the only contract the wallet approves or calls for it.
@@ -86,3 +88,24 @@ wallet:
       USDC: 1000
       BUSD: 1000
       CAKE: 500
+  orders:
+    # Where the solver sends fills: a private RPC (e.g. a builder's protected endpoint) keeps them out of the public
+    # mempool. On the fork it is Anvil itself.
+    settlement-rpc-url: ${SETTLEMENT_RPC_URL:${RPC_URL:http://127.0.0.1:8545}}
+    # Anvil account #1, a publicly known test key: the solver pays gas and holds no user funds. Fork only.
+    solver-key: "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"
+    stop-loss-twap-seconds: 600      # 300 to 600; limit orders always use 30 minutes
+    stop-loss-slippage-bps: 300      # a stop-loss's default floor: 3% under its trigger price, so it fills in a fast drop
+    max-stop-loss-slippage-bps: 1000 # the most a user can choose; limit orders are held to the policy's max slippage
+    # The only pools a trigger may read: deep V3 pools with a 30-minute observation history. The contract is deployed
+    # with this list and rejects any other pool. Reserves checked on BSC on 2026-12-19; the deepest in-range pool of a
+    # pair is used. No WBNB/BUSD pool is deep enough (about $150k at most), so that pair takes no orders.
+    oracle-pools:
+      - "0x172fcD41E0913e95784454622d1c3724f546f849"   # PancakeSwap V3 WBNB/USDT 0.01%  (~6,000 WBNB + 730k USDT)
+      - "0x36696169C63e42cd08ce11f5deeBbCeBae652050"   # PancakeSwap V3 WBNB/USDT 0.05%  (~16,000 WBNB + 510k USDT)
+      - "0x6fe9E9de56356F7eDBfcBB29FAB7cd69471a4869"   # Uniswap V3 WBNB/USDT 0.05%      (~2,600 WBNB + 1.1M USDT)
+      - "0xf2688Fb5B81049DFB7703aDa5e770543770612C4"   # PancakeSwap V3 WBNB/USDC 0.01%  (~1,200 WBNB + 58k USDC)
+      - "0x133B3D95bAD5405d14d53473671200e9342896BF"   # PancakeSwap V3 CAKE/WBNB 0.25%  (~1.4M CAKE + 2,300 WBNB)
+      - "0x7f51c8AaA6B0599aBd16674e2b17FEc7a9f674A1"   # PancakeSwap V3 CAKE/USDT 0.25%  (~2.7M CAKE + 450k USDT)
+      - "0x92b7807bF19b7DDdf89b706143896d05228f3121"   # PancakeSwap V3 USDT/USDC 0.01%  (~29M USDT + 2.7M USDC)
+      - "0x4f31Fa980a675570939B737Ebdde0471a4Be40Eb"   # PancakeSwap V3 USDT/USDC 0.05%  (~20M USDT + 16M USDC)

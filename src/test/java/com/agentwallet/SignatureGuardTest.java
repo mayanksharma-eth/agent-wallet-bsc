@@ -29,7 +29,7 @@ class SignatureGuardTest {
                                           {"name":"amountIn","type":"uint256"},{"name":"minAmountOut","type":"uint256"},
                                           {"name":"nonce","type":"uint256"},{"name":"deadline","type":"uint256"}]},
                  "primaryType": "SwapIntent",
-                 "domain": {"name": "AgentWallet", "version": "1", "chainId": 56},
+                 "domain": {"name": "AgentWallet", "version": "1", "chainId": 31337},
                  "message": {"tokenIn": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
                              "tokenOut": "0x55d398326f99059fF775485246999027B3197955",
                              "amountIn": "1000000000000000000", "minAmountOut": "430840551576628532259",
