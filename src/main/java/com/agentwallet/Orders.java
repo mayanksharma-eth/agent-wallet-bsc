@@ -216,6 +216,33 @@ public class Orders {
         return view(find(id));
     }
 
+    /**
+     * Every allowlisted oracle pool with its pair and current TWAP over both windows, read through the order contract the
+     * way a draft reads it. The keeper calls this after each re-fork, so the first draft doesn't wait on a cold fork.
+     */
+    public List<Map<String, String>> oracles() {
+        prepareFork();
+        return props.orders().oraclePools().stream().map(pool -> {
+            var row = new LinkedHashMap<String, String>();
+            row.put("pool", pool);
+            try {
+                List<String> pair = pair(pool);
+                Token in = props.token(pair.get(0)), out = props.token(pair.get(1));
+                String si = props.symbol(in.address()), so = props.symbol(out.address());
+                row.put("pair", si + "/" + so);
+                row.put("liquidity", liquidity(pool).toString());
+                for (Order.Type type : Order.Type.values()) {
+                    var probe = new Order(chain.wallet(), in.address(), BigInteger.ONE, BigInteger.ONE, chain.time() + 3600, type,
+                            out.address(), BigInteger.ONE, pool, BigInteger.ONE, Direction.ABOVE);
+                    row.put(window(type) / 60 + "-min TWAP", fmt(outPerIn(in, out, twapPrice(probe))) + " " + so + " per " + si);
+                }
+            } catch (RuntimeException e) {
+                row.put("error", e.getMessage());
+            }
+            return (Map<String, String>) row;
+        }).toList();
+    }
+
     public List<OrderView> list(int limit) {
         return store.orders(limit).stream().map(this::view).toList();
     }
@@ -384,11 +411,9 @@ public class Orders {
         String best = null;
         BigInteger bestLiquidity = BigInteger.ZERO;
         for (String pool : props.orders().oraclePools()) {
-            List<String> pair = poolTokens.computeIfAbsent(pool.toLowerCase(), p -> List.of(
-                    address(p, "token0"), address(p, "token1")));
+            List<String> pair = pair(pool);
             if (!(pair.contains(in.address().toLowerCase()) && pair.contains(out.address().toLowerCase()))) continue;
-            BigInteger l = chain.call(pool, new Function("liquidity", List.of(), List.of(new TypeReference<Uint128>() {})))
-                    .map(v -> (BigInteger) v.get(0).getValue()).orElse(BigInteger.ZERO);
+            BigInteger l = liquidity(pool);
             if (best == null || l.compareTo(bestLiquidity) > 0) {
                 best = pool;
                 bestLiquidity = l;
@@ -396,6 +421,16 @@ public class Orders {
         }
         if (best == null) throw bad("no deep oracle pool is allowlisted for " + symIn + "/" + symOut + ", so orders on this pair are refused");
         return best;
+    }
+
+    /** A pool's token0 and token1, lowercase: fixed for its lifetime, so read once. */
+    private List<String> pair(String pool) {
+        return poolTokens.computeIfAbsent(pool.toLowerCase(), p -> List.of(address(p, "token0"), address(p, "token1")));
+    }
+
+    private BigInteger liquidity(String pool) {
+        return chain.call(pool, new Function("liquidity", List.of(), List.of(new TypeReference<Uint128>() {})))
+                .map(v -> (BigInteger) v.get(0).getValue()).orElse(BigInteger.ZERO);
     }
 
     private BigInteger twapPrice(Order o) {

@@ -1,7 +1,8 @@
 #!/bin/sh
 # Keeps the public demo usable. Every RESET_MINUTES it re-forks Anvil at the latest BSC block (free RPCs keep
-# only about an hour of state), wraps 10 BNB into WBNB for the demo wallet, and quotes the common pairs once so
-# the first visitor's swap does not wait for the fork to fetch pool state. Uses Anvil's unlocked test account #0.
+# only about an hour of state), wraps 10 BNB into WBNB for the demo wallet, and quotes the common pairs and reads
+# every oracle pool's TWAP once, so the first visitor's swap or order does not wait for the fork to fetch pool
+# state. Uses Anvil's unlocked test account #0.
 set -u
 RPC=http://anvil:8545
 APP=http://app:8080
@@ -25,6 +26,8 @@ while :; do
     && echo "demo wallet funded: +10 WBNB"
   until curl -sf -o /dev/null "$APP/api/wallet"; do sleep 3; done
   for out in USDT USDC CAKE; do curl -s -o /dev/null --max-time 180 "$APP/api/quote?tokenIn=WBNB&tokenOut=$out&amount=1"; done
-  echo "pools warmed; next reset in $RESET_MINUTES minutes"
+  # every oracle pool's TWAP, read as an order draft reads it, so the first limit or stop-loss doesn't hit a cold fork
+  curl -s -o /dev/null --max-time 300 "$APP/api/orders/oracles"
+  echo "pools and oracles warmed; next reset in $RESET_MINUTES minutes"
   sleep $((RESET_MINUTES * 60))
 done

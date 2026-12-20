@@ -83,6 +83,12 @@ public class WalletController {
         return orders.list(limit);
     }
 
+    /** Each allowlisted oracle pool and its TWAPs (read-only). The keeper calls it after a re-fork to warm the fork. */
+    @GetMapping("/orders/oracles")
+    public List<Map<String, String>> oracles() {
+        return orders.oracles();
+    }
+
     /** The user's signature on a draft they have read. Not an agent tool. Needs X-Owner-Token when OWNER_TOKEN is set. */
     @PostMapping("/orders/{id}/sign")
     public ResponseEntity<?> signOrder(@PathVariable long id, @RequestHeader(value = "X-Owner-Token", required = false) String token) {

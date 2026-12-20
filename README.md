@@ -435,7 +435,7 @@ The page has a button for each. To see a large split, raise the WBNB cap in the 
 |---|---|
 | `anvil` | The BSC fork (chain id 31337), on the compose network only |
 | `app` | This service, with an H2 trade history on a volume |
-| `keeper` | [`deploy/keeper.sh`](deploy/keeper.sh): every `RESET_MINUTES` (default 45) it re-forks at the latest block with `anvil_reset`, tops the demo wallet up to 10 WBNB and warms the main pools. The free fork RPC keeps about an hour of state, and visitors always find a funded, clean wallet |
+| `keeper` | [`deploy/keeper.sh`](deploy/keeper.sh): every `RESET_MINUTES` (default 45) it re-forks at the latest block with `anvil_reset`, tops the demo wallet up to 10 WBNB, and warms the main pools and every oracle pool (`/api/orders/oracles`), so the first order after a reset doesn't wait on a cold fork. The free fork RPC keeps about an hour of state, and visitors always find a funded, clean wallet |
 | `caddy` | HTTPS on ports 80 and 443 for `DOMAIN`, with a Let's Encrypt certificate it fetches itself |
 
 Two settings exist for strangers:
@@ -468,6 +468,7 @@ A swap that is in flight when the keeper resets the fork fails, and trade histor
 | POST | `/api/orders/{id}/sign` | The user's signature on a draft they have read. Needs `X-Owner-Token` when `OWNER_TOKEN` is set |
 | POST | `/api/orders/{id}/cancel` | Discard a draft, or invalidate a signed order's Permit2 nonce on-chain. Same header rule |
 | GET | `/api/orders` | Orders, newest first, with status, summary, fill transaction and reasons |
+| GET | `/api/orders/oracles` | Each allowlisted oracle pool with its pair and current TWAP over both windows, read through the order contract as a draft reads it |
 | POST | `/api/chat` `{conversationId, message}` | Chat demo: streams the turn as Server-Sent Events (`think`, `tool`, `step`, `tool_done`, then `done` with the reply and swap attempts, or `error`) |
 
 Large integers in an intent are JSON strings, so no client rounds them through a double.
