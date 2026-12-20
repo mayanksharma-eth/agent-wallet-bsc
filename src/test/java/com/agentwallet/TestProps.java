@@ -24,7 +24,8 @@ final class TestProps {
                                 "0x78D78E420Da98ad378D7799bE8f4AF69033EB077", List.of(100, 500, 3000, 10000)),
                         new Dex("Uniswap V2", Dex.Kind.V2, "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24", null, null)),
                 Map.of("WBNB", new WalletProperties.Token(WBNB, 18), "USDT", new WalletProperties.Token(USDT, 18)),
-                new WalletProperties.Policy(100, Map.of("WBNB", new BigDecimal("2"), "USDT", new BigDecimal("1000")), "best"),
+                new WalletProperties.Policy(100, Map.of("BNB", new BigDecimal("2"), "WBNB", new BigDecimal("2"),
+                        "USDT", new BigDecimal("1000")), "best"),
                 new WalletProperties.Orders("http://127.0.0.1:8545", ANVIL0_KEY, 600, 300, 1000,
                         List.of("0x172fcD41E0913e95784454622d1c3724f546f849")));
     }

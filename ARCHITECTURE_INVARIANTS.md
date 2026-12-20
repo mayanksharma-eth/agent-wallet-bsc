@@ -11,24 +11,24 @@ Enforced in `wallet.chain-id`, `docker-compose.yml`, `contracts/foundry.toml`, a
 Tests: `IntentSignerTest` (cast vectors on chain 31337), `test_forkSignature_doesNotWorkOnMainnetChainId`.
 
 **W2. Exact approvals only.** No component ever grants an unlimited approval.
-- **Swaps.** Each router is approved exactly its legs' amount and revoked afterwards.
+- **Swaps.** Each router is approved exactly its legs' amount and revoked afterwards. A BNB wrap approves nothing: the BNB is the transaction's value.
 - **Orders.** The wallet approves Permit2 exactly the sum of its open orders in each token, and resets that to 0 when none are open. The Mandate contract gets no ERC-20 allowance from the wallet. Inside a fill, the contract approves each router exactly that leg's amount.
 
 Enforced in `WalletService`, `Orders.syncAllowances` and `MandateOrders._swap`.
 Tests: the forge round trips assert a Permit2 allowance of 0 after every fill. The E2E run showed 1e18 while one 1 WBNB order was open, then 0.
 
-**W3. Simulate before send.** `Chain.send` runs `eth_call` before it signs a transaction. This covers swaps, approvals, order fills and cancels.
+**W3. Simulate before send.** `Chain.send` runs `eth_call` before it signs a transaction, with the same value attached. This covers swaps, BNB wraps, approvals, order fills and cancels.
 
-**W4. Every signature and nonce is verified on every execution.** Swaps are checked by `WalletService` (signer, then nonce burned in H2). Orders are checked by Permit2 inside `fill`, in the same call that moves the tokens: signer, unordered nonce, deadline.
+**W4. Every signature and nonce is verified on every execution.** Swaps and BNB wraps are checked by `WalletService` (signer, then nonce burned in H2). Orders are checked by Permit2 inside `fill`, in the same call that moves the tokens: signer, unordered nonce, deadline.
 Tests: `IntentSignerTest` (each field tampered), `PolicyEngineTest` (replay), `test_replayedSignature_reverts`, `test_expiredOrder_reverts`.
 
 **W5. Refusals are human-readable.** Policy blocks, order-draft refusals and order status changes each carry a sentence saying why, such as `the trigger is already met: WBNB is 449.976 USDT now (10-min TWAP)`.
 
-**W6. The agent drafts; the user signs.** The agent's tools are `get_balances`, `quote_swap`, `swap`, `get_trades`, `check_signature`, `draft_order`, `list_orders` and `cancel_order`. Two actions are not agent tools, only a person's click on the page or a REST call (with `X-Owner-Token` when `OWNER_TOKEN` is set):
+**W6. The agent drafts; the user signs.** The agent's tools are `get_balances`, `quote_swap`, `swap`, `wrap_bnb`, `get_trades`, `check_signature`, `draft_order`, `list_orders` and `cancel_order`. Two actions are not agent tools, only a person's click on the page or a REST call (with `X-Owner-Token` when `OWNER_TOKEN` is set):
 - signing an order: `POST /api/orders/{id}/sign`
 - cancelling a signed order: `POST /api/orders/{id}/cancel`
 
-`cancel_order` only discards unsigned drafts. **Exception:** `swap`, see F1.
+`cancel_order` only discards unsigned drafts. **Exception:** `swap` and `wrap_bnb`, see F1.
 
 **W7. The wallet validates and never guesses.** `Orders.draft` refuses an order with a missing or unclear pair, amount, price token, direction or trigger. It also refuses one whose trigger is already met, or whose pair has no allowlisted oracle pool. The system prompt tells the agent to ask instead of filling fields in, but the refusal comes from the server, not from the prompt.
 
@@ -77,7 +77,7 @@ Statuses run `DRAFT → OPEN → TRIGGERED → FILLED | CANCELLED | EXPIRED`.
 
 ## Follow-ups: known breaks
 
-**F1. `swap` still signs on the server, from an agent tool. This breaks W6 for swaps.** When the agent calls `swap`, `WalletService` builds the `SwapIntent` and signs it with the wallet key in the same call. The signature proves the intent was not changed between signing and execution. It does not prove that a person approved it. Orders don't have this gap: the agent can only draft them.
+**F1. `swap` and `wrap_bnb` still sign on the server, from an agent tool. This breaks W6 for them.** When the agent calls either, `WalletService` builds the `SwapIntent` and signs it with the wallet key in the same call. `wrap_bnb` follows `swap` here, and its BNB per-trade cap bounds what one call can wrap. The signature proves the intent was not changed between signing and execution. It does not prove that a person approved it. Orders don't have this gap: the agent can only draft them.
 Fix: give swaps the order flow (the agent drafts, the user signs on the page), or sign them with a scoped session key that is not the wallet's key. Not changed in the orders work.
 
 **F2. Orders are signed by the server-held key on the user's click.** The demo has one key, so the click is the approval, guarded by `OWNER_TOKEN` on the public demo. Signing in the user's own wallet (for example `eth_signTypedData_v4` in the browser) would leave the server unable to sign at all.

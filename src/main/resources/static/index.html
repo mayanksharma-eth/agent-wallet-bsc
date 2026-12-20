@@ -415,6 +415,7 @@ const EXAMPLES = [
     return `Sell 2 WBNB for USDT, but only at ${limit} USDT each or better. A partial fill is fine.`;
   }],
   ["Swap 5 WBNB (over the cap)", "Swap 5 WBNB for USDT"],
+  ["Wrap 1 BNB → WBNB", "Wrap 1 BNB into WBNB"],
   ["Swap with 5% slippage", "Swap 0.5 WBNB for USDT and allow 5% slippage"],
   ["Stop-loss on half my WBNB", "Sell half my WBNB for USDT if WBNB drops 10%"],
   ["Buy WBNB on a 5% dip", "Buy WBNB with 200 USDT if WBNB drops 5%"],
@@ -443,7 +444,7 @@ const ICON = {
   ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', fail: '<path d="M6 6l12 12M18 6L6 18"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
 };
-const NODES = [["agent", "Agent", "8 tools"], ["wallet", "Wallet", "EIP-712 signer"], ["guard", "Guard", "signature · policy · nonce"],
+const NODES = [["agent", "Agent", "9 tools"], ["wallet", "Wallet", "EIP-712 signer"], ["guard", "Guard", "signature · policy · nonce"],
                ["dex", "DEXes", "PancakeSwap · Uniswap"], ["anvil", "Anvil", "BSC fork · 31337"]];
 const ORDER = NODES.map(n => n[0]);
 // What each wallet stage is called, which parts of the path it touches, and which part a failure belongs to.
@@ -478,6 +479,7 @@ function describeTool(name, a) {
   if (name === "swap") return "swap" + pair + (a.slippageBps != null ? ` · max slippage ${a.slippageBps / 100}%` : "") +
     (a.minAmountOut != null ? ` · at least ${a.minAmountOut} ${a.tokenOut}` : "") + (a.allowPartialFill ? " · partial fill OK" : "");
   if (name === "quote_swap") return "quote_swap" + pair;
+  if (name === "wrap_bnb") return `wrap_bnb · ${a.amount ?? ""} BNB → WBNB`;
   if (name === "check_signature") return "check_signature · EIP-712 payload";
   if (name === "draft_order") return `draft_order · ${a.orderType}${pair} · if ${a.priceToken} ${a.direction} ` +
     (a.triggerPrice != null ? "to " + a.triggerPrice : a.triggerChangePercent + "%");
@@ -868,13 +870,13 @@ function Run() {
   }
   function result(name, r) {
     if (r && r.error) return row(null, "res fail", "Tool error", esc(r.error));
-    if (name === "swap" && r && r.status) {
+    if ((name === "swap" || name === "wrap_bnb") && r && r.status) {
       const filled = r.status === "FILLED" || r.status === "PARTIAL";
       const why = r.status === "FILLED"
         ? `Received <b>${num(r.realizedOut)} ${esc(r.tokenOut)}</b> (quoted ${num(r.quotedOut)}, minimum ${num(r.minAmountOut)}) via ${esc(r.route)}.`
         : r.status === "PARTIAL" ? `Received <b>${num(r.realizedOut)} ${esc(r.tokenOut)}</b> via ${esc(r.route)}: ${esc(r.reasons)}.`
         : r.status === "BLOCKED" ? "Stopped by the wallet before anything was sent: " + esc(r.reasons)
-        : "Not sent: " + esc(r.reasons) + ". Any approval was reset to 0.";
+        : "Not sent: " + esc(r.reasons) + (name === "swap" ? ". Any approval was reset to 0." : ".");
       const li = row(null, `res ${r.status} ${filled ? "ok" : "fail"}`,
                      `<span class="badge ${r.status}">${r.status}</span>${esc(r.amountIn)} ${esc(r.tokenIn)} → ${esc(r.tokenOut)}`, why);
       finish(li, filled ? "ok" : "fail");
@@ -1060,7 +1062,7 @@ async function loadPolicy() {
     $("routing").value = p.routing;
     $("slip").value = p.maxSlippageBps / 100;
     $("caps").innerHTML = Object.entries(p.perTradeCap).map(([k, v]) =>
-      `<div class="prow"><label for="cap-${esc(k)}">Max ${esc(k)} per trade</label>` +
+      `<div class="prow"><label for="cap-${esc(k)}">Max ${k === "BNB" ? "BNB wrapped" : esc(k)} per trade</label>` +
       `<input id="cap-${esc(k)}" data-token="${esc(k)}" type="number" min="0" step="any" value="${esc(v)}" required></div>`).join("");
   } catch (e) { /* refreshWallet already reports an unreachable wallet */ }
 }

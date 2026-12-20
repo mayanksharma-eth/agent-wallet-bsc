@@ -37,6 +37,7 @@ import org.web3j.utils.Numeric;
 public class WalletService {
 
     static final String TRANSFER_TOPIC = Hash.sha3String("Transfer(address,address,uint256)");
+    private static final String DEPOSIT_TOPIC = Hash.sha3String("Deposit(address,uint256)");   // WBNB.deposit: BNB wrapped for dst
     private static final BigInteger BPS = BigInteger.valueOf(10_000);
     private static final long INTENT_TTL_SECONDS = 300;
     private static final Token BNB = new Token("native", 18);
@@ -81,6 +82,7 @@ public class WalletService {
      */
     public SignedIntent signIntent(String tokenIn, String tokenOut, String amount, int slippageBps, String limit,
                                    boolean allowPartialFill) {
+        if ("BNB".equalsIgnoreCase(tokenIn) || SwapIntent.NATIVE.equalsIgnoreCase(tokenIn)) return signWrap(tokenOut, amount);
         if (slippageBps < 0 || slippageBps > 10_000) throw new IllegalArgumentException("slippageBps must be 0..10000");
         Token in = require(tokenIn), out = require(tokenOut);
         BigInteger amountIn = in.toRaw(amount);
@@ -101,6 +103,22 @@ public class WalletService {
         return new SignedIntent(intent, signature, best.describe(), out.format(best.amountOut()));
     }
 
+    /** Native BNB into WBNB: no quote, no solver, no approval. minAmountOut is the amount itself, 1 WBNB per BNB. */
+    private SignedIntent signWrap(String tokenOut, String amount) {
+        Token wbnb = require("WBNB");
+        if (!wbnb.address().equalsIgnoreCase(props.token(tokenOut) == null ? "" : props.token(tokenOut).address())) {
+            throw new IllegalArgumentException("native BNB can only be wrapped into WBNB, not swapped for " + tokenOut);
+        }
+        BigInteger amountIn = BNB.toRaw(amount);
+        var intent = new SwapIntent(SwapIntent.NATIVE, wbnb.address(), amountIn, amountIn, new BigInteger(64, random),
+                Instant.now().getEpochSecond() + INTENT_TTL_SECONDS, false);
+        String signature = signer.sign(intent);
+        Progress.ok("sign", "EIP-712 SwapIntent signed by the agent key: wrap native BNB into WBNB", Map.of(
+                "nonce", intent.nonce().toString(), "minOut", wbnb.format(amountIn) + " WBNB", "slippage", "0%",
+                "partial", false, "deadline", intent.deadline(), "domain", "AgentWallet · v1 · chainId " + props.chainId()));
+        return new SignedIntent(intent, signature, "WBNB.deposit", wbnb.format(amountIn));
+    }
+
     // ponytail: one global lock serialises sends from the single wallet (tx nonces); per-wallet queues if there are many wallets
     public synchronized Trade execute(SwapIntent intent, String signature) {
         try {
@@ -115,6 +133,8 @@ public class WalletService {
             Progress.fail("signature", "Malformed signature");
             return record(intent, "BLOCKED", null, null, null, "signature is malformed: " + e.getMessage());
         }
+
+        if (SwapIntent.NATIVE.equalsIgnoreCase(intent.tokenIn())) return wrap(intent);
 
         Progress.run("policy", "Fresh quotes from every solver, then token allowlist, per-trade cap, slippage, deadline and nonce");
 
@@ -153,6 +173,58 @@ public class WalletService {
         }
         Progress.ok("nonce", "Nonce burned: this intent can never run again", Map.of("nonce", intent.nonce().toString()));
         return fill(intent, plan, shortOfMin, in, out);
+    }
+
+    /**
+     * The signature is already checked. Policy (BNB per-trade cap, deadline, nonce, tokenOut WBNB), burn the nonce,
+     * simulate WBNB.deposit with the BNB attached, send it, and count what the receipt's Deposit event says arrived.
+     */
+    private Trade wrap(SwapIntent intent) {
+        Progress.run("policy", "BNB per-trade cap, deadline and nonce; a wrap pays exactly 1 WBNB per BNB");
+        String amount = BNB.format(intent.amountIn()) + " BNB";
+        var reasons = new ArrayList<>(policy.check(intent, intent.amountIn(), Instant.now().getEpochSecond(),
+                store.nonceUsed(intent.nonce())));
+        if (intent.minAmountOut().compareTo(intent.amountIn()) > 0) {
+            reasons.add("minAmountOut %s WBNB is more than the %s wrapped; a wrap pays exactly 1 WBNB per BNB"
+                    .formatted(BNB.format(intent.minAmountOut()), amount));
+        }
+        if (!reasons.isEmpty()) {
+            Progress.fail("policy", String.join("; ", reasons));
+            return record(intent, "BLOCKED", null, null, null, null, String.join("; ", reasons));
+        }
+        Progress.ok("policy", "All checks passed", Map.of("cap", policy.policy().perTradeCap().get("BNB") + " BNB",
+                "maxSlippage", "0% (1 WBNB per BNB)", "routing", "wrap", "plan", "WBNB.deposit"));
+        if (!store.useNonce(intent.nonce())) {
+            Progress.fail("nonce", "Nonce already used: replay");
+            return record(intent, "BLOCKED", null, null, null, null, "nonce " + intent.nonce() + " was already used (replay)");
+        }
+        Progress.ok("nonce", "Nonce burned: this intent can never run again", Map.of("nonce", intent.nonce().toString()));
+
+        String wbnb = intent.tokenOut(), calldata = FunctionEncoder.encode(new Function("deposit", List.of(), List.of()));
+        var leg = Map.<String, Object>of("route", "WBNB", "dex", "WBNB", "router", wbnb, "fn", "deposit", "amount", amount,
+                "out", BNB.format(intent.amountIn()), "leg", 1, "legs", 1);
+        Progress.run("simulate", "eth_call WBNB.deposit() with " + amount + " attached", leg);
+        Optional<String> revert = chain.simulate(wbnb, calldata, intent.amountIn());
+        if (revert.isPresent()) {
+            Progress.fail("simulate", "WBNB.deposit: " + revert.get());
+            return record(intent, "FAILED", "WBNB.deposit", intent.amountIn(), null, null, "WBNB.deposit reverted in simulation: " + revert.get());
+        }
+        Progress.ok("simulate", "Dry run passed: no revert", with(with(with(with(leg, "selector", calldata), "bytes", 4),
+                "calldata", calldata), "minOut", BNB.format(intent.minAmountOut()) + " WBNB"));
+        Progress.run("send", "Wrap " + amount + " into WBNB", leg);
+        try {
+            TransactionReceipt receipt = chain.send(wbnb, calldata, intent.amountIn());
+            String dst = "0x" + "0".repeat(24) + chain.wallet().substring(2).toLowerCase();
+            BigInteger got = receipt.getLogs().stream()
+                    .filter(l -> l.getAddress().equalsIgnoreCase(wbnb) && l.getTopics().size() == 2
+                            && l.getTopics().get(0).equals(DEPOSIT_TOPIC) && l.getTopics().get(1).equalsIgnoreCase(dst))
+                    .map(Log::getData).map(Numeric::toBigInt).reduce(BigInteger.ZERO, BigInteger::add);
+            Progress.ok("send", "Mined", mined(leg, receipt));
+            return record(intent, "FILLED", "WBNB.deposit", intent.amountIn(), got, receipt.getTransactionHash(), "");
+        } catch (Exception e) {
+            Progress.fail("send", "WBNB.deposit: " + e.getMessage());
+            return record(intent, "FAILED", "WBNB.deposit", intent.amountIn(), null, null, e.getMessage());
+        }
     }
 
     /**
@@ -422,11 +494,17 @@ public class WalletService {
     }
 
     private Trade record(SwapIntent i, String status, Plan plan, BigInteger realized, String txHash, String reasons) {
-        String in = Optional.ofNullable(props.symbol(i.tokenIn())).orElse(i.tokenIn());
+        return record(i, status, plan == null ? null : plan.describe(), plan == null ? null : plan.amountOut(), realized, txHash, reasons);
+    }
+
+    private Trade record(SwapIntent i, String status, String route, BigInteger quoted, BigInteger realized, String txHash,
+                         String reasons) {
+        boolean wrap = SwapIntent.NATIVE.equalsIgnoreCase(i.tokenIn());
+        String in = wrap ? "BNB" : Optional.ofNullable(props.symbol(i.tokenIn())).orElse(i.tokenIn());
         String out = Optional.ofNullable(props.symbol(i.tokenOut())).orElse(i.tokenOut());
-        Token tIn = props.token(i.tokenIn()), tOut = props.token(i.tokenOut());
+        Token tIn = wrap ? BNB : props.token(i.tokenIn()), tOut = props.token(i.tokenOut());
         Trade trade = store.insert(new Trade(null, Instant.now(), status, in, out, fmt(tIn, i.amountIn()),
-                plan == null ? null : plan.describe(), plan == null ? null : fmt(tOut, plan.amountOut()),
+                route, quoted == null ? null : fmt(tOut, quoted),
                 fmt(tOut, i.minAmountOut()), realized == null ? null : fmt(tOut, realized),
                 i.nonce().toString(), txHash, reasons));
         log.info("{} {} {} -> {} {}", status, trade.amountIn(), in, out, reasons);

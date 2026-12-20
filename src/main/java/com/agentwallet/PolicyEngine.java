@@ -46,7 +46,7 @@ public class PolicyEngine {
         }
         var caps = new LinkedHashMap<String, BigDecimal>();
         p.perTradeCap().forEach((token, cap) -> {
-            String symbol = props.symbol(token);
+            String symbol = "BNB".equalsIgnoreCase(token) ? "BNB" : props.symbol(token);   // BNB: the most wrapped into WBNB per trade
             if (symbol == null) throw new IllegalArgumentException(token + " is not on the token allowlist");
             if (cap == null || cap.signum() < 0) throw new IllegalArgumentException("the cap for " + symbol + " must be zero or more");
             caps.put(symbol, cap);
@@ -65,8 +65,10 @@ public class PolicyEngine {
     public List<String> check(SwapIntent intent, BigInteger quotedOut, long now, boolean nonceUsed) {
         var reasons = new ArrayList<String>();
         Policy policy = current;
-        String in = props.symbol(intent.tokenIn());
+        boolean wrap = SwapIntent.NATIVE.equalsIgnoreCase(intent.tokenIn());
+        String in = wrap ? "BNB" : props.symbol(intent.tokenIn());
         String out = props.symbol(intent.tokenOut());
+        if (wrap && !"WBNB".equals(out)) reasons.add("native BNB can only be wrapped into WBNB");
 
         if (in == null) reasons.add("tokenIn " + intent.tokenIn() + " is not on the token allowlist");
         if (out == null) reasons.add("tokenOut " + intent.tokenOut() + " is not on the token allowlist");
@@ -78,7 +80,7 @@ public class PolicyEngine {
 
         if (in != null) {
             BigDecimal cap = policy.perTradeCap().get(in);
-            BigDecimal amount = props.tokens().get(in).toDecimal(intent.amountIn()).stripTrailingZeros();
+            BigDecimal amount = new BigDecimal(intent.amountIn(), wrap ? 18 : props.tokens().get(in).decimals()).stripTrailingZeros();
             if (cap == null) {
                 reasons.add("no per-trade cap is configured for " + in + ", so it cannot be sold");
             } else if (amount.compareTo(cap) > 0) {

@@ -32,7 +32,8 @@ public class WalletTools {
             + "Uniswap, V2 and each V3 fee tier). Returns each pool's quote and the plan the owner's routing mode picks: one pool, a "
             + "split across DEXes, or the winner of a solver competition. Read-only.")
     public QuoteView quoteSwap(
-            @ToolParam(description = "token to sell: WBNB, USDT, USDC, BUSD, CAKE or its address") String tokenIn,
+            @ToolParam(description = "token to sell: WBNB, USDT, USDC, BUSD, CAKE or its address. Not native BNB, which only "
+                    + "wrap_bnb can use: never put WBNB here when the user said BNB") String tokenIn,
             @ToolParam(description = "token to buy: WBNB, USDT, USDC, BUSD, CAKE or its address") String tokenOut,
             @ToolParam(description = "amount of tokenIn in token units, e.g. \"0.5\"") String amount) {
         return wallet.quote(tokenIn, tokenOut, amount);
@@ -44,7 +45,8 @@ public class WalletTools {
             + "exact amount only. For a limit order give minAmountOut; with allowPartialFill only the parts that pay at least "
             + "that price fill and the rest stays in the wallet. Returns status FILLED, PARTIAL, BLOCKED (with reasons) or FAILED.")
     public Trade swap(
-            @ToolParam(description = "token to sell: WBNB, USDT, USDC, BUSD, CAKE or its address") String tokenIn,
+            @ToolParam(description = "token to sell: WBNB, USDT, USDC, BUSD, CAKE or its address. Not native BNB, which only "
+                    + "wrap_bnb can use: never put WBNB here when the user said BNB") String tokenIn,
             @ToolParam(description = "token to buy: WBNB, USDT, USDC, BUSD, CAKE or its address") String tokenOut,
             @ToolParam(description = "amount of tokenIn in token units, e.g. \"0.5\"") String amount,
             @ToolParam(required = false, description = "max slippage in basis points; default 50 (0.5%)") Integer slippageBps,
@@ -54,6 +56,15 @@ public class WalletTools {
                     + "keep the rest; default false: all of it or nothing") Boolean allowPartialFill) {
         SignedIntent signed = wallet.signIntent(tokenIn, tokenOut, amount, slippageBps == null ? 50 : slippageBps, minAmountOut,
                 Boolean.TRUE.equals(allowPartialFill));
+        return wallet.execute(signed.intent(), signed.signature());
+    }
+
+    @Tool(name = "wrap_bnb", description = "Wrap the wallet's native BNB into WBNB, exactly 1 WBNB per BNB, through WBNB.deposit. "
+            + "Signs an EIP-712 SwapIntent (tokenIn native BNB, tokenOut WBNB), then executes it only if the signature, nonce, "
+            + "policy (the owner's BNB per-trade cap, deadline) and an on-chain simulation all pass. No approval is needed. "
+            + "Native BNB can only be wrapped, never swapped directly. Returns status FILLED, BLOCKED (with reasons) or FAILED.")
+    public Trade wrapBnb(@ToolParam(description = "amount of BNB in BNB units, e.g. \"0.5\"") String amount) {
+        SignedIntent signed = wallet.signIntent("BNB", "WBNB", amount, 0, null, false);
         return wallet.execute(signed.intent(), signed.signature());
     }
 

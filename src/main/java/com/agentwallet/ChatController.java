@@ -57,6 +57,10 @@ public class ChatController {
             allowPartialFill=true only if the user accepts a partial fill.
             After a swap, give its status and route. If it is PARTIAL, say how much filled and that the rest stayed in the wallet.
             If it is BLOCKED or FAILED, quote the reasons word for word and never say it went through.
+            BNB (the wallet's native coin) and WBNB are different tokens: never spend WBNB when the user says BNB. wrap_bnb
+            wraps BNB into WBNB, 1 for 1, under the owner's BNB per-trade cap. swap can't take BNB: for a clear request to swap
+            BNB (amount and token to buy both given), call wrap_bnb for that amount, then swap that WBNB. If the token to buy
+            is missing, ask for it before calling any tool.
             Limit and stop-loss orders ("buy WBNB if it drops to 500", "sell half my WBNB if it drops 15%") are drafted with
             draft_order. You only draft: the user reads the summary card and signs it with the Sign button; you can never sign.
             Never guess a field. If the pair, the amount, whose price triggers it, the direction (rises or drops) or the trigger

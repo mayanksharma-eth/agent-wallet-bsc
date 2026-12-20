@@ -83,6 +83,7 @@ wallet:
     max-slippage-bps: 100        # minAmountOut may sit at most 1% below the live quote
     routing: competition         # best (one pool) | split (across pools if it pays more) | competition (every solver bids)
     per-trade-cap:               # tokenIn units; a token without a cap cannot be sold
+      BNB: 2                     # native BNB wrapped into WBNB per trade
       WBNB: 2
       USDT: 1000
       USDC: 1000

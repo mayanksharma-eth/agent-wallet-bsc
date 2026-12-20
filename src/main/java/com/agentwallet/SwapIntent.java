@@ -9,6 +9,7 @@ import java.util.regex.Pattern;
  * Big integers travel as JSON strings so no client rounds them through a double.
  * allowPartialFill: fill only the parts that pay at least minAmountOut / amountIn and keep the rest. False
  * (also when the field is missing) means all of it at minAmountOut or more, or nothing.
+ * tokenIn {@link #NATIVE} is the wallet's native BNB, which can only be wrapped into WBNB, 1 WBNB per BNB.
  */
 public record SwapIntent(
         String tokenIn,
@@ -18,6 +19,9 @@ public record SwapIntent(
         @JsonFormat(shape = JsonFormat.Shape.STRING) BigInteger nonce,
         long deadline,
         boolean allowPartialFill) {
+
+    /** The usual placeholder address for a chain's native coin; no contract lives there. */
+    public static final String NATIVE = "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE";
 
     private static final Pattern ADDRESS = Pattern.compile("0x[0-9a-fA-F]{40}");
 

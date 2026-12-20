@@ -79,7 +79,7 @@ The solvers then bid again on fresh quotes, and the policy checks all run. Every
 | EIP-712 signature recovers the wallet | `signature does not match this intent: recovered 0x…, expected 0x… (a field was changed after signing, or another key signed it)` |
 | Nonce not used before | `nonce 1104… was already used (replay)` |
 | Both tokens on the allowlist | `tokenIn 0x… is not on the token allowlist` |
-| Per-trade cap, in tokenIn units | `amountIn 5 WBNB exceeds the per-trade cap of 2 WBNB` |
+| Per-trade cap, in tokenIn units (BNB for a wrap) | `amountIn 5 WBNB exceeds the per-trade cap of 2 WBNB` |
 | `minAmountOut` within max slippage of a fresh quote | `minAmountOut allows 5.00% slippage below the current quote; policy max is 1.00%` |
 | Deadline not passed | `intent expired 60s ago` (also passed to the router, which enforces it on-chain) |
 | The best fill reaches `minAmountOut`, unless `allowPartialFill` | `the best fill now pays 22091.365577487914679525 USDT, below minAmountOut 22120 USDT; with allowPartialFill only the parts that meet that price would fill` |
@@ -91,6 +91,8 @@ Once those pass:
 - **Every leg's exact calldata is simulated** with `eth_call` before any leg is sent, and again just before its own transaction is signed. If a simulation reverts and the intent is all or nothing, nothing is broadcast and the trade is recorded as `FAILED` with the revert reason. With `allowPartialFill`, that leg is dropped and the others go ahead.
 - **The signed values go on-chain.** The signed `deadline` goes to every leg's router. Each leg gets its own on-chain `amountOutMinimum`: its share of `minAmountOut` by quote for a full fill, or the limit price times its amount for a partial fill. So the routers themselves revert if the price moves past them between simulation and inclusion.
 - **The result comes from the chain.** `realizedOut` is the sum of the `Transfer` logs in the legs' receipts, not the quote.
+
+**Wrapping BNB** (the `wrap_bnb` tool, or `POST /api/intents` with `tokenIn` `BNB` and `tokenOut` `WBNB`). Native BNB goes through the same signed intent. Its `tokenIn` is the placeholder address `0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE`, and `minAmountOut` equals the amount, because a wrap pays exactly 1 WBNB per BNB. Execution checks the signature and the nonce as for a swap, then the BNB per-trade cap (`BNB` in `wallet.policy.per-trade-cap`, editable in the Policy panel as "Max BNB wrapped per trade") and the deadline. It burns the nonce, simulates `WBNB.deposit()` with the BNB attached, and sends it. There's no quote, no solver and no approval, since the BNB travels as the transaction's value. `realizedOut` comes from the receipt's WBNB `Deposit` event. BNB can only be wrapped: any other `tokenOut` is refused (`native BNB can only be wrapped into WBNB`), and to sell BNB the agent wraps it first and then swaps the WBNB.
 
 ### 2. Routing: every pool, solver bids, splits and partial fills
 
@@ -395,9 +397,9 @@ allowance(wallet, SwapRouter02) afterwards: 0
 
 ## Chat demo
 
-A web page where anyone can chat with an AI agent that runs this wallet. The agent (Gemini, on Google's free tier) gets the same five tools as the MCP server and nothing else, so every swap it makes goes through the checks above. [`ChatController`](src/main/java/com/agentwallet/ChatController.java) runs the tool loop itself against Gemini's OpenAI-compatible endpoint: Gemini signs each tool call and needs that signature sent back, which Spring AI 1.0's OpenAI client drops. Each turn is drawn live. `/api/chat` streams Server-Sent Events as the agent thinks, calls a tool, and as each wallet stage runs: quote, sign, signature, policy, nonce, approve, simulate, send. For swaps and quotes, the page draws a 3D stage: the fork as a platform with the wallet, the Guard gate, the Solver and one card per DEX standing on it. The DEX cards light up with their best quotes. Then the solvers bid, and the DEXes in the winning plan rise with their share of the trade. A ghost coin makes each leg's dry run. Then one coin per leg travels to its pool and the output coin returns, using the amounts from the receipts' Transfer events. A blocked intent bounces off the closed gate, and a reverted dry run bursts at its DEX. Other turns get a flat path diagram (Agent → Wallet → Guard → DEXes → Anvil). Under either is a timeline with each stage's real data: every pool's quote, every solver's bid, the signed intent, each router call and its calldata, and each leg's block, gas and tx hash, with a copyable `cast run` command to trace it. Steps are played at a readable pace, and the durations shown are the server's. Every attempt ends as FILLED, PARTIAL, BLOCKED or FAILED with the wallet's own reasons, next to the live balances and the policy.
+A web page where anyone can chat with an AI agent that runs this wallet. The agent (Gemini, on Google's free tier) gets the same tools as the MCP server and nothing else, so every swap it makes goes through the checks above. [`ChatController`](src/main/java/com/agentwallet/ChatController.java) runs the tool loop itself against Gemini's OpenAI-compatible endpoint: Gemini signs each tool call and needs that signature sent back, which Spring AI 1.0's OpenAI client drops. Each turn is drawn live. `/api/chat` streams Server-Sent Events as the agent thinks, calls a tool, and as each wallet stage runs: quote, sign, signature, policy, nonce, approve, simulate, send. For swaps and quotes, the page draws a 3D stage: the fork as a platform with the wallet, the Guard gate, the Solver and one card per DEX standing on it. The DEX cards light up with their best quotes. Then the solvers bid, and the DEXes in the winning plan rise with their share of the trade. A ghost coin makes each leg's dry run. Then one coin per leg travels to its pool and the output coin returns, using the amounts from the receipts' Transfer events. A blocked intent bounces off the closed gate, and a reverted dry run bursts at its DEX. Other turns get a flat path diagram (Agent → Wallet → Guard → DEXes → Anvil). Under either is a timeline with each stage's real data: every pool's quote, every solver's bid, the signed intent, each router call and its calldata, and each leg's block, gas and tx hash, with a copyable `cast run` command to trace it. Steps are played at a readable pace, and the durations shown are the server's. Every attempt ends as FILLED, PARTIAL, BLOCKED or FAILED with the wallet's own reasons, next to the live balances and the policy.
 
-The Policy panel on the page edits the live policy: the routing mode, the max slippage and each token's per-trade cap. A change applies to the next swap and lasts until the app restarts; `wallet.policy` in `application.yml` sets the starting values. The agent cannot change it: it has no tool for that, and the endpoint is only on the REST side. With `OWNER_TOKEN` set, as on the public demo server, the panel also asks for the owner password.
+The Policy panel on the page edits the live policy: the routing mode, the max slippage and each token's per-trade cap, including the most BNB one wrap may take. A change applies to the next swap and lasts until the app restarts; `wallet.policy` in `application.yml` sets the starting values. The agent cannot change it: it has no tool for that, and the endpoint is only on the REST side. With `OWNER_TOKEN` set, as on the public demo server, the panel also asks for the owner password.
 
 1. Get a free API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and put it in a `.env` file in the project folder (gitignored):
 
@@ -422,6 +424,7 @@ Things to try:
 - "Quote 100 WBNB to USDT": every solver's bid, and often a split, with no funds moved.
 - "Limit order, partial OK": PARTIAL. The button reads two live quotes and sets a limit price between what a tenth of 2 WBNB gets and what all of it gets, so only part can fill.
 - "Swap 5 WBNB for USDT": BLOCKED by the per-trade cap.
+- "Wrap 1 BNB into WBNB": FILLED through `WBNB.deposit`, under the BNB cap.
 - "Swap 0.5 WBNB with 5% slippage": BLOCKED by the slippage policy.
 - Pasting `demo/permit2-drainer.json`: HIGH risk.
 
@@ -460,7 +463,7 @@ A swap that is in flight when the keeper resets the fork fails, and trade histor
 | GET | `/api/wallet/balances` | BNB and allowlisted token balances |
 | GET | `/api/wallet/transfers` | Indexed ERC-20 transfers to and from the wallet |
 | GET | `/api/quote?tokenIn=WBNB&tokenOut=USDT&amount=1` | Every pool's quote, plus the plan the routing mode picks |
-| POST | `/api/intents` `{tokenIn, tokenOut, amount, slippageBps, minAmountOut?, allowPartialFill?}` | Build and sign a SwapIntent (nothing is executed). `minAmountOut` makes it a limit order |
+| POST | `/api/intents` `{tokenIn, tokenOut, amount, slippageBps, minAmountOut?, allowPartialFill?}` | Build and sign a SwapIntent (nothing is executed). `minAmountOut` makes it a limit order. `tokenIn` `BNB` with `tokenOut` `WBNB` signs a wrap |
 | POST | `/api/intents/execute` `{intent, signature}` | Run the checks above, then swap |
 | GET | `/api/trades` | Audit log: FILLED, PARTIAL, BLOCKED and FAILED attempts |
 | POST | `/api/signatures/check` (raw EIP-712 JSON) | `LOW` / `MEDIUM` / `HIGH` with reasons |
@@ -481,6 +484,7 @@ The service runs a Spring AI MCP server over SSE at `http://127.0.0.1:8080/sse`.
 |---|---|
 | `quote_swap` | Every pool's quote and the plan the routing mode picks (read-only) |
 | `swap` | Sign a SwapIntent and execute it through the full pipeline. Optional limit (`minAmountOut`) and `allowPartialFill`. Returns FILLED, PARTIAL, BLOCKED or FAILED |
+| `wrap_bnb` | Wrap native BNB into WBNB, 1 for 1, through the same signature, nonce, policy (BNB cap) and simulation checks |
 | `check_signature` | Risk-score an EIP-712 payload before signing it |
 | `get_balances` | BNB and token balances |
 | `get_trades` | Recent attempts with reasons |

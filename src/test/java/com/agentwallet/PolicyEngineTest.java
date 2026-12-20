@@ -56,6 +56,19 @@ class PolicyEngineTest {
     }
 
     @Test
+    void wrapsNativeBnbOnlyIntoWbnbAndUnderTheBnbCap() {
+        assertThat(policy.check(new SwapIntent(SwapIntent.NATIVE, WBNB, ONE, ONE, BigInteger.ONE, NOW + 300, false), ONE, NOW, false))
+                .isEmpty();
+        BigInteger five = ONE.multiply(BigInteger.valueOf(5));
+        assertThat(policy.check(new SwapIntent(SwapIntent.NATIVE, WBNB, five, five, BigInteger.ONE, NOW + 300, false), five, NOW, false))
+                .containsExactly("amountIn 5 BNB exceeds the per-trade cap of 2 BNB");
+        assertThat(policy.check(new SwapIntent(SwapIntent.NATIVE, USDT, ONE, ONE, BigInteger.ONE, NOW + 300, false), null, NOW, false))
+                .containsExactly("native BNB can only be wrapped into WBNB");
+        assertThat(policy.update(new Policy(100, Map.of("bnb", new BigDecimal("0.5")), null)).perTradeCap())
+                .containsEntry("BNB", new BigDecimal("0.5"));
+    }
+
+    @Test
     void ownerCanRaiseTheCapButOnlyWithValidValues() {
         policy.update(new Policy(100, Map.of("wbnb", new BigDecimal("10"), "USDT", new BigDecimal("1000")), null));
         assertThat(policy.check(intent(ONE.multiply(BigInteger.valueOf(5)), MIN_OUT, NOW + 300), QUOTE, NOW, false)).isEmpty();

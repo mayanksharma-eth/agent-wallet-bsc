@@ -71,7 +71,7 @@ public class Chain {
 
     /** eth_call from the wallet; empty when the call reverts. */
     public Optional<List<Type>> call(String to, Function fn) {
-        EthCall r = ethCall(to, FunctionEncoder.encode(fn));
+        EthCall r = ethCall(to, FunctionEncoder.encode(fn), BigInteger.ZERO);
         if (r.hasError() || r.isReverted() || r.getValue() == null || r.getValue().equals("0x")) return Optional.empty();
         return Optional.of(FunctionReturnDecoder.decode(r.getValue(), fn.getOutputParameters()));
     }
@@ -86,7 +86,12 @@ public class Chain {
 
     /** eth_call with the exact calldata: empty when it would succeed, else why it reverts. */
     public Optional<String> simulate(String to, String data) {
-        EthCall sim = ethCall(to, data);
+        return simulate(to, data, BigInteger.ZERO);
+    }
+
+    /** As {@link #simulate(String, String)}, with value wei of native BNB attached. */
+    public Optional<String> simulate(String to, String data, BigInteger value) {
+        EthCall sim = ethCall(to, data, value);
         if (!sim.hasError() && !sim.isReverted()) return Optional.empty();
         return Optional.of(String.valueOf(sim.hasError() ? sim.getError().getMessage() : sim.getRevertReason()));
     }
@@ -96,9 +101,14 @@ public class Chain {
      * Nothing is broadcast if the simulation reverts.
      */
     public TransactionReceipt send(String to, String data) throws IOException, TransactionException {
-        Optional<String> revert = simulate(to, data);
+        return send(to, data, BigInteger.ZERO);
+    }
+
+    /** As {@link #send(String, String)}, with value wei of native BNB attached. */
+    public TransactionReceipt send(String to, String data, BigInteger value) throws IOException, TransactionException {
+        Optional<String> revert = simulate(to, data, value);
         if (revert.isPresent()) throw new TransactionException("simulation reverted: " + revert.get());
-        EthEstimateGas gas = web3j.ethEstimateGas(Transaction.createEthCallTransaction(wallet, to, data)).send();
+        EthEstimateGas gas = web3j.ethEstimateGas(call(to, data, value)).send();
         if (gas.hasError()) throw new TransactionException("gas estimation failed: " + gas.getError().getMessage());
         BigInteger gasLimit = gas.getAmountUsed().multiply(BigInteger.valueOf(12)).divide(BigInteger.TEN);
         BigInteger gasPrice = web3j.ethGasPrice().send().getGasPrice();
@@ -107,7 +117,7 @@ public class Chain {
         synchronized (this) {   // one nonce per transaction: the wallet's swaps and its order approvals share this account
             BigInteger nonce = web3j.ethGetTransactionCount(wallet, DefaultBlockParameterName.PENDING).send().getTransactionCount();
             byte[] signed = TransactionEncoder.signMessage(
-                    RawTransaction.createTransaction(nonce, gasPrice, gasLimit, to, BigInteger.ZERO, data), chainId, credentials);
+                    RawTransaction.createTransaction(nonce, gasPrice, gasLimit, to, value, data), chainId, credentials);
             sent = sendVia.ethSendRawTransaction(Numeric.toHexString(signed)).send();
         }
         if (sent.hasError()) throw new TransactionException("send failed: " + sent.getError().getMessage());
@@ -156,11 +166,11 @@ public class Chain {
      * from its upstream RPC the first time it is used, and a slow upstream comes back as an internal error, for example
      * "failed to get storage for <oracle pool> at 852: operation timed out". A revert is returned at once.
      */
-    private EthCall ethCall(String to, String data) {
+    private EthCall ethCall(String to, String data, BigInteger value) {
         for (int attempt = 1; ; attempt++) {
             EthCall r;
             try {
-                r = web3j.ethCall(Transaction.createEthCallTransaction(wallet, to, data), LATEST).send();
+                r = web3j.ethCall(call(to, data, value), LATEST).send();
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -173,6 +183,10 @@ public class Chain {
                 return r;
             }
         }
+    }
+
+    private Transaction call(String to, String data, BigInteger value) {
+        return new Transaction(wallet, null, null, null, to, value.signum() == 0 ? null : value, data);
     }
 
     /** The node itself failed, as opposed to the call reverting (JSON-RPC error 3, or a message naming the revert). */
