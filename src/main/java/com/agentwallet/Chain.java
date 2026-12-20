@@ -7,6 +7,8 @@ import java.io.UncheckedIOException;
 import java.math.BigInteger;
 import java.util.List;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.web3j.abi.FunctionEncoder;
@@ -34,6 +36,8 @@ import org.web3j.utils.Numeric;
  */
 @Component
 public class Chain {
+
+    private static final Logger log = LoggerFactory.getLogger(Chain.class);
 
     private final Web3j web3j;
     private final Web3j sendVia;
@@ -147,11 +151,32 @@ public class Chain {
         }
     }
 
+    /**
+     * eth_call, asked again (up to 3 times) when the node failed rather than the call reverting. A fork reads state
+     * from its upstream RPC the first time it is used, and a slow upstream comes back as an internal error, for example
+     * "failed to get storage for <oracle pool> at 852: operation timed out". A revert is returned at once.
+     */
     private EthCall ethCall(String to, String data) {
-        try {
-            return web3j.ethCall(Transaction.createEthCallTransaction(wallet, to, data), LATEST).send();
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
+        for (int attempt = 1; ; attempt++) {
+            EthCall r;
+            try {
+                r = web3j.ethCall(Transaction.createEthCallTransaction(wallet, to, data), LATEST).send();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            if (!nodeError(r) || attempt == 3) return r;
+            log.warn("eth_call to {} failed in the node ({}); trying again", to, r.getError().getMessage());
+            try {
+                Thread.sleep(attempt * 1000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return r;
+            }
         }
+    }
+
+    /** The node itself failed, as opposed to the call reverting (JSON-RPC error 3, or a message naming the revert). */
+    static boolean nodeError(EthCall r) {
+        return r.hasError() && r.getError().getCode() != 3 && !String.valueOf(r.getError().getMessage()).contains("revert");
     }
 }

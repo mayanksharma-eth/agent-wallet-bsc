@@ -534,12 +534,13 @@ Not added: BiSwap, ApeSwap, MDEX and THENA. The BiSwap, ApeSwap and MDEX routers
 ## Tests
 
 ```bash
-mvn -B test   # 24 tests, no Spring context, no network
+mvn -B test   # 25 tests, no Spring context, no network
 ```
 
 - **`IntentSignerTest`:** sign→recover roundtrip; a fixed vector from Foundry's `cast wallet sign --data`, which is an independent EIP-712 implementation; and each of the seven fields tampered, each recovering a different address.
 - **`PolicyEngineTest`:** a clean intent passes; over cap, expired deadline, too much slippage and replayed nonce are each blocked with the exact reason. A policy update raises the cap, and invalid updates (unknown token, negative cap, slippage over 100%, unknown routing mode) are rejected without changing it.
 - **`OrdersTest`:** what the user says against what is signed. Direction and signed price for both tokens, including the inverted case ("buy WBNB if it drops to 500" is signed as WBNB per USDT at or above 0.002); the minimum out; when a trigger is met; the summary's human and signed lines; and `fill` calldata against `cast calldata`. `IntentSignerTest` also checks an order's Permit2 witness signature against `cast wallet sign --data`.
+- **`ChainTest`:** an `eth_call` the node itself fails on, such as Anvil timing out on the upstream RPC, is asked again; a revert is not.
 - **`SignatureGuardTest`:** [`demo/permit2-drainer.json`](demo/permit2-drainer.json) is HIGH, and an AgentWallet SwapIntent is LOW.
 - **`SolverTest`:** two constant-product pools on different DEXes. A 0.1 WBNB trade stays in one pool because a split doesn't pay for its extra leg. 100 WBNB splits 50/50 with every wei routed, and `best` mode never splits. A limit price fills only the parts that pay it (40 of 100 WBNB), and a limit above every price fills nothing.
 
@@ -565,7 +566,7 @@ cd contracts && forge test --fork-url http://127.0.0.1:8545 -j 1
 - **A split is several transactions, not one atomic swap.** Every leg is simulated before any is sent, but a leg can still fail after an earlier one filled. The trade is then `PARTIAL`, even for an all-or-nothing intent. An atomic split needs a router contract of its own.
 - **Single-hop pools only.** Each leg is one V2 pair or one V3 pool. There are no multi-hop paths (CAKE → WBNB → USDT), no PancakeSwap StableSwap or Infinity, no Uniswap V4 and no aggregator APIs.
 - **Splits and partial fills work in tenths of the amount,** and the leg cost is a flat 3 bps per extra leg, not a gas estimate.
-- **A cold fork is slow to quote.** Anvil fetches each storage slot a quote reads from the upstream RPC, so the first quote for a pair takes seconds; `demo/chat-demo.sh` and the keeper warm the main pairs, and a synced node answers in milliseconds. V3 quotes pass a price limit of half or double the pool's price: without one, a quote through a nearly empty pool scans to the end of the tick range, which took 160 s on a cold fork and stalled mining for everyone else. A pool that can't take the whole amount within that limit is skipped, as is one that doesn't answer in 60 s.
+- **A cold fork is slow to quote.** Anvil fetches each storage slot a quote reads from the upstream RPC, so the first quote for a pair takes seconds; `demo/chat-demo.sh` and the keeper warm the main pairs, and a synced node answers in milliseconds. V3 quotes pass a price limit of half or double the pool's price: without one, a quote through a nearly empty pool scans to the end of the tick range, which took 160 s on a cold fork and stalled mining for everyone else. A pool that can't take the whole amount within that limit is skipped, as is one that doesn't answer in 60 s. When Anvil's own read from the upstream RPC times out, it answers with an internal error rather than a revert, and the wallet asks again up to 3 times, after 1 s and then 2 s.
 - **Swap slippage is checked against the pool's own spot quote.** Swaps use no TWAP or oracle, so a manipulated pool shifts both sides, and on mainnet they would go through the public mempool. Order triggers use a TWAP, and fills go through `SETTLEMENT_RPC_URL`.
 - **Orders fill all or nothing,** only on pairs with an allowlisted oracle pool (there is none for WBNB/BUSD). The solver runs in-process and takes no fee.
 - **A stop-loss won't fill below its floor.** If the price gaps through the trigger and keeps falling past `minAmountOut`, the order waits, and fills only if the price comes back above the floor. A wider stop-loss slippage makes it more likely to fill.
