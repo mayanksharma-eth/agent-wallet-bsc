@@ -14,7 +14,10 @@ until rpc eth_chainId '[]' | grep -q result; do sleep 2; done
 first=1
 while :; do
   if [ "$first" = 0 ]; then
-    rpc anvil_reset "[{\"forking\":{\"jsonRpcUrl\":\"$FORK_URL\"}}]" >/dev/null
+    # A failed reset leaves the old fork, whose state the RPC soon prunes, so every read then fails: retry.
+    until rpc anvil_reset "[{\"forking\":{\"jsonRpcUrl\":\"$FORK_URL\"}}]" | grep -q '"result"'; do
+      echo "re-fork failed; retrying in 15s"; sleep 15
+    done
   fi
   first=0
   echo "fork at block $(rpc eth_blockNumber '[]' | sed 's/.*"result":"\([^"]*\)".*/\1/' | xargs printf '%d')"
