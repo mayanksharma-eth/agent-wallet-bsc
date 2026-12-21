@@ -1,5 +1,6 @@
 package com.agentwallet;
 
+import com.agentwallet.Store.ChatTurn;
 import com.agentwallet.Store.Trade;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -12,10 +13,11 @@ import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.support.ToolCallbacks;
@@ -27,6 +29,8 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -37,8 +41,9 @@ import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 /**
- * Chat demo: a model (Gemini's free tier by default) drives the same tools as the MCP server. It can only
- * ask for quotes, swaps and signature checks; every swap still goes through signature, nonce, policy and simulation.
+ * Chat demo: a coordinator hands each message to specialist agents (see {@link Agent}), all on the same model (Gemini's
+ * free tier by default). They share the MCP server's tools, each with only the ones its job needs; every swap still
+ * goes through signature, nonce, policy and simulation.
  *
  * <p>The tool loop is written out here rather than taken from Spring AI's ChatClient: Gemini attaches a
  * thought signature to each tool call and rejects the next request without it, and Spring AI 1.0's
@@ -48,31 +53,9 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 @RestController
 public class ChatController {
 
-    private static final String SYSTEM = """
-            You are the agent of an AI-agent wallet on a local fork of BNB Smart Chain (chain id 31337). All funds are test funds.
-            You act only through your tools. Tokens: WBNB, USDT, USDC, BUSD, CAKE. Amounts are token units ("1" means 1 WBNB).
-            Each swap is signed as an EIP-712 intent and runs only if the signature, nonce, policy and an on-chain
-            simulation all pass, so do not refuse a swap yourself: call the tool and let the wallet decide.
-            Do a clear swap request without asking for confirmation. Pass slippage as slippageBps (1% = 100).
-            For a price limit ("at least 440 USDT each"), pass minAmountOut for the whole amount (440 x amount), and
-            allowPartialFill=true only if the user accepts a partial fill.
-            After a swap, give its status and route. If it is PARTIAL, say how much filled and that the rest stayed in the wallet.
-            If it is BLOCKED or FAILED, quote the reasons word for word and never say it went through.
-            BNB (the wallet's native coin) and WBNB are different tokens: never spend WBNB when the user says BNB. wrap_bnb
-            wraps BNB into WBNB, 1 for 1, under the owner's BNB per-trade cap. swap can't take BNB: for a clear request to swap
-            BNB (amount and token to buy both given), call wrap_bnb for that amount, then swap that WBNB. If the token to buy
-            is missing, ask for it before calling any tool.
-            Limit and stop-loss orders ("buy WBNB if it drops to 500", "sell half my WBNB if it drops 15%") are drafted with
-            draft_order. You only draft: the user reads the summary card and signs it with the Sign button; you can never sign.
-            Never guess a field. If the pair, the amount, whose price triggers it, the direction (rises or drops) or the trigger
-            is missing or ambiguous, ask a short question instead of calling the tool. After a draft, quote its order line and
-            minimum out, and tell the user to check the card and press Sign. list_orders shows orders and their status.
-            cancel_order discards a draft; for a signed order it shows the user a Cancel button, so say they must press it.
-            If the user pastes EIP-712 typed data, call check_signature and explain the risk.
-            The policy (per-trade caps, max slippage, routing: best pool, split or solver competition) is set by the wallet owner on the page and you cannot change it.
-            If asked to change it, say the owner can edit it in the Policy panel.
-            Keep replies short and plain.""";
-    private static final int MAX_MODEL_CALLS = 8;
+    private static final int MAX_MODEL_CALLS = 8;     // per agent and turn
+    private static final int MAX_MESSAGE = 20_000;    // characters: typed data is a few thousand
+    private static final int MEMORY_TURNS = 20;       // how much of a chat the agents see, and the page shows after a refresh
     private static final Logger log = LoggerFactory.getLogger(ChatController.class);
 
     private final RestClient api;
@@ -82,11 +65,9 @@ public class ChatController {
     private final ObjectMapper json;
     private final Store store;
     private final Map<String, ToolCallback> tools = new LinkedHashMap<>();
-    private final ArrayNode toolSpecs;
+    private final Map<Agent, ArrayNode> toolSpecs = new EnumMap<>(Agent.class);
     private final int perMinute;
     private final PerMinuteLimit limit;
-    // ponytail: conversations live in memory for the life of the process; fine for a demo run, use a store if it ever isn't
-    private final Map<String, List<JsonNode>> conversations = new ConcurrentHashMap<>();
 
     public ChatController(WalletTools walletTools, Store store, ObjectMapper json,
                           @Value("${chat.base-url}") String baseUrl,
@@ -94,7 +75,7 @@ public class ChatController {
                           @Value("${chat.models}") List<String> models,
                           @Value("${chat.per-minute:6}") int perMinute) throws JsonProcessingException {
         var http = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build());
-        http.setReadTimeout(Duration.ofSeconds(20));   // an overloaded free-tier model can hang; move on to the next one instead
+        http.setReadTimeout(Duration.ofSeconds(12));   // answers take 1 to 9 s; an overloaded free-tier model can hang, so move on to the next one
         this.api = RestClient.builder().requestFactory(http).baseUrl(baseUrl)
                 .defaultHeader("Authorization", "Bearer " + apiKey).build();
         if (models.isEmpty()) throw new IllegalStateException("chat.models must name at least one model");
@@ -104,72 +85,134 @@ public class ChatController {
         this.store = store;
         this.perMinute = perMinute;
         this.limit = new PerMinuteLimit(perMinute);
-        this.toolSpecs = json.createArrayNode();
+        for (Agent agent : Agent.values()) toolSpecs.put(agent, json.createArrayNode());
         for (ToolCallback tool : ToolCallbacks.from(walletTools)) {
             var d = tool.getToolDefinition();
             tools.put(d.name(), tool);
-            toolSpecs.addObject().put("type", "function").putObject("function")
-                    .put("name", d.name()).put("description", d.description())
-                    .set("parameters", json.readTree(d.inputSchema()));
+            for (Agent agent : Agent.values()) {
+                if (agent.tools.contains(d.name())) spec(agent, d.name(), d.description(), d.inputSchema());
+            }
         }
+        spec(Agent.COORDINATOR, "handoff", "Pass the user's message to the specialists who should act on it, in order.", """
+                {"type":"object","required":["agents"],"properties":{"agents":{"type":"array","minItems":1,
+                 "items":{"type":"string","enum":["TRADER","ORDERS","RISK"]}}}}""");
+    }
+
+    private void spec(Agent agent, String name, String description, String schema) throws JsonProcessingException {
+        toolSpecs.get(agent).addObject().put("type", "function").putObject("function")
+                .put("name", name).put("description", description).set("parameters", json.readTree(schema));
     }
 
     public record ChatRequest(String conversationId, String message) {}
 
     /**
-     * Streams the turn as Server-Sent Events, so the page can show each stage live: think (a model call), tool and
-     * tool_done (the agent's tool calls), step (wallet stages from {@link Progress}), then done {reply, trades} or error.
+     * Streams the turn as Server-Sent Events, so the page can show each stage live: think (a model call), agent (a
+     * specialist takes over), tool and tool_done (its tool calls), step (wallet stages from {@link Progress}), then
+     * done {agent, reply, trades} or error. With a conversationId, finished turns are saved and remembered.
      */
     @PostMapping("/api/chat")
     public ResponseEntity<StreamingResponseBody> chat(@RequestBody ChatRequest req, HttpServletRequest http) {
         if (req.message() == null || req.message().isBlank()) throw new IllegalArgumentException("message is empty");
+        if (req.message().length() > MAX_MESSAGE) throw new IllegalArgumentException("message is over " + MAX_MESSAGE + " characters");
+        String id = req.conversationId();
+        if (id != null && !id.matches("[\\w-]{1,64}")) throw new IllegalArgumentException("conversationId must be 1 to 64 letters, digits, _ or -");
         if (!hasKey) throw new IllegalStateException("no model API key: set GEMINI_API_KEY (free at https://aistudio.google.com/apikey)");
         // the visitor's address: behind Caddy or cloudflared, server.forward-headers-strategy takes it from X-Forwarded-For
         if (!limit.allow(http.getRemoteAddr(), System.currentTimeMillis())) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
                     "this demo allows " + perMinute + " messages a minute per visitor; try again in a minute");
         }
-        List<JsonNode> history = conversations.computeIfAbsent(
-                req.conversationId() == null ? "default" : req.conversationId(), id -> new ArrayList<>());
         StreamingResponseBody body = out -> Progress.listen(
                 step -> send(out, Map.of("type", "step", "step", step.step(), "state", step.state(),
                         "detail", String.valueOf(step.detail()), "data", step.data())),
-                () -> turn(req.message(), history, out));
+                () -> turn(id, req.message(), out));
         return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM).header("Cache-Control", "no-cache").body(body);
     }
 
-    private void turn(String message, List<JsonNode> history, OutputStream out) {
+    /** A saved chat, oldest turn first. The page's random id is the only key to it. */
+    @GetMapping("/api/chat/{conversationId}")
+    public List<ChatTurn> history(@PathVariable String conversationId) {
+        return store.chat(conversationId, MEMORY_TURNS);
+    }
+
+    private void turn(String conversationId, String message, OutputStream out) {
         long before = store.trades(1).stream().findFirst().map(Trade::id).orElse(0L);
-        synchronized (history) {
-            int mark = history.size();
-            try {
-                history.add(json.createObjectNode().put("role", "user").put("content", message));
-                for (int i = 0; i < MAX_MODEL_CALLS; i++) {
-                    send(out, Map.of("type", "think", "state", "run"));
-                    long start = System.nanoTime();
-                    JsonNode reply = complete(history).path("choices").path(0).path("message");
-                    send(out, Map.of("type", "think", "state", "ok", "ms", (System.nanoTime() - start) / 1_000_000));
-                    history.add(reply);   // verbatim, thought signatures included
-                    JsonNode calls = reply.path("tool_calls");
-                    if (calls.isEmpty()) {
-                        send(out, Map.of("type", "done", "reply", reply.path("content").asText(""), "trades", tradesSince(before)));
-                        return;
-                    }
-                    for (JsonNode call : calls) {
-                        String name = call.path("function").path("name").asText();
-                        send(out, Map.of("type", "tool", "name", name, "args", parse(call.path("function").path("arguments").asText("{}"))));
-                        ObjectNode result = runTool(call);
-                        history.add(result);
-                        send(out, Map.of("type", "tool_done", "name", name, "result", parse(result.path("content").asText())));
-                    }
-                }
-                throw new IllegalStateException("the agent made more than " + MAX_MODEL_CALLS + " model calls in one turn");
-            } catch (RuntimeException e) {
-                history.subList(mark, history.size()).clear();   // a half-finished turn would break the next request
-                send(out, Map.of("type", "error", "error",
-                        (e instanceof RestClientException ? "model call failed: " : "") + e.getMessage()));
+        try {
+            List<ChatTurn> past = conversationId == null ? List.of() : store.chat(conversationId, MEMORY_TURNS);
+            List<Agent> team = List.of(Agent.RISK);
+            String reply = "";
+            if (!Agent.pasted(message)) {
+                JsonNode answer = think(Agent.COORDINATOR, messages(Agent.COORDINATOR, past, message, ""), out);
+                var handoffs = new ArrayList<JsonNode>();
+                answer.path("tool_calls").forEach(c -> handoffs.add(parse(c.path("function").path("arguments").asText("{}"))));
+                team = Agent.team(handoffs);
+                reply = answer.path("content").asText("");
+                if (team.isEmpty() && reply.isBlank()) throw new IllegalStateException("no agent took that message; try saying it another way");
+            }
+            var replies = new ArrayList<String>();
+            for (Agent agent : team) {
+                send(out, Map.of("type", "agent", "agent", agent, "tools", agent.tools.size()));
+                String note = team.size() == 1 ? "" : "\n\n(Note from the coordinator: this message also has work for " + team.stream().filter(a -> a != agent)
+                        .map(Agent::name).collect(Collectors.joining(" and ")) + (replies.isEmpty() ? ", who acts after you."
+                        : ", who already did it and told the user: \"" + replies.getLast() + "\"")
+                        + " Do only your own part. Don't mention theirs, or that you can't do it.)";
+                replies.add(work(agent, messages(agent, past, message, note), out));
+            }
+            if (!team.isEmpty()) reply = String.join("\n\n", replies);
+            String by = team.isEmpty() ? Agent.COORDINATOR.name() : team.stream().map(Agent::name).collect(Collectors.joining(","));
+            if (conversationId != null) store.saveChat(conversationId, new ChatTurn(message, by, reply));
+            send(out, Map.of("type", "done", "agent", by, "reply", reply, "trades", tradesSince(before)));
+        } catch (RuntimeException e) {   // nothing is saved: a half-finished turn would confuse the next one
+            send(out, Map.of("type", "error", "error",
+                    (e instanceof RestClientException ? "model call failed: " : "") + e.getMessage()));
+        }
+    }
+
+    /**
+     * What an agent reads: its instructions, the chat so far and the new message. Only Risk sees what was said to Risk:
+     * a pasted request stays out of the context of the agents that can act.
+     */
+    private List<JsonNode> messages(Agent agent, List<ChatTurn> past, String message, String note) {
+        var all = new ArrayList<JsonNode>();
+        all.add(says("system", agent.system()));
+        for (ChatTurn t : past) {
+            boolean hidden = agent != Agent.RISK && t.agent().equals(Agent.RISK.name());
+            all.add(says("user", hidden ? "(I asked the Risk agent about a signature request.)" : t.message()));
+            all.add(says("assistant", hidden ? "(The Risk agent answered.)"
+                    : agent == Agent.COORDINATOR ? "(" + t.agent() + " answered) " + t.reply() : t.reply()));
+        }
+        all.add(says("user", message + note));
+        return all;
+    }
+
+    private ObjectNode says(String role, String content) {
+        return json.createObjectNode().put("role", role).put("content", content);
+    }
+
+    /** One specialist's tool loop, until it answers in words. */
+    private String work(Agent agent, List<JsonNode> messages, OutputStream out) {
+        for (int i = 0; i < MAX_MODEL_CALLS; i++) {
+            JsonNode reply = think(agent, messages, out);
+            messages.add(reply);   // verbatim, thought signatures included
+            JsonNode calls = reply.path("tool_calls");
+            if (calls.isEmpty()) return reply.path("content").asText("");
+            for (JsonNode call : calls) {
+                String name = call.path("function").path("name").asText();
+                send(out, Map.of("type", "tool", "name", name, "args", parse(call.path("function").path("arguments").asText("{}"))));
+                ObjectNode result = runTool(agent, call);
+                messages.add(result);
+                send(out, Map.of("type", "tool_done", "name", name, "result", parse(result.path("content").asText())));
             }
         }
+        throw new IllegalStateException("the agent made more than " + MAX_MODEL_CALLS + " model calls in one turn");
+    }
+
+    private JsonNode think(Agent agent, List<JsonNode> messages, OutputStream out) {
+        send(out, Map.of("type", "think", "state", "run", "agent", agent));
+        long start = System.nanoTime();
+        JsonNode reply = complete(agent, messages).path("choices").path(0).path("message");
+        send(out, Map.of("type", "think", "state", "ok", "agent", agent, "ms", (System.nanoTime() - start) / 1_000_000));
+        return reply;
     }
 
     /** One SSE event. Never throws: if the tab is gone, the turn (and any swap in it) still finishes. */
@@ -198,12 +241,10 @@ public class ChatController {
      * One model call. A model that is overloaded (503), out of quota (429), retired (404) or hanging hands over to the
      * next in chat.models: free-tier capacity and quota are per model. After two rounds the visitor gets a plain message.
      */
-    JsonNode complete(List<JsonNode> history) {
+    JsonNode complete(Agent agent, List<JsonNode> messages) {
         ObjectNode body = json.createObjectNode();
-        ArrayNode messages = body.putArray("messages");
-        messages.addObject().put("role", "system").put("content", SYSTEM);
-        messages.addAll(history);
-        body.set("tools", toolSpecs);
+        body.putArray("messages").addAll(messages);
+        body.set("tools", toolSpecs.get(agent));
         int first = current;
         for (int attempt = 0; ; attempt++) {
             int m = (first + attempt) % models.size();
@@ -213,7 +254,7 @@ public class ChatController {
                 JsonNode response = api.post().uri("/chat/completions").contentType(MediaType.APPLICATION_JSON)
                         .body(body.toString().getBytes(StandardCharsets.UTF_8))
                         .retrieve().body(JsonNode.class);
-                log.info("model call: {}, {} ms, {} messages", models.get(m), (System.nanoTime() - start) / 1_000_000, messages.size());
+                log.info("model call: {} on {}, {} ms, {} messages", agent, models.get(m), (System.nanoTime() - start) / 1_000_000, messages.size());
                 current = m;
                 return response;
             } catch (RestClientException e) {
@@ -241,14 +282,14 @@ public class ChatController {
         }
     }
 
-    /** Runs one tool call. Errors go back to the model as the tool's result, so it can explain them. */
-    private ObjectNode runTool(JsonNode call) {
+    /** Runs one tool call, if the tool is one of this agent's. Errors go back to the model as the tool's result, so it can explain them. */
+    private ObjectNode runTool(Agent agent, JsonNode call) {
         String name = call.path("function").path("name").asText();
-        ToolCallback tool = tools.get(name);
+        ToolCallback tool = agent.tools.contains(name) ? tools.get(name) : null;
         String result;
         try {
             result = tool == null
-                    ? json.createObjectNode().put("error", "unknown tool " + name).toString()
+                    ? json.createObjectNode().put("error", agent + " has no tool " + name).toString()
                     : tool.call(call.path("function").path("arguments").asText("{}"));
         } catch (RuntimeException e) {
             result = json.createObjectNode().put("error", String.valueOf(e.getMessage())).toString();

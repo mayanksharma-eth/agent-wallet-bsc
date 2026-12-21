@@ -152,7 +152,7 @@
   .live-run.finished.error .beat { background:var(--bad); }
   .run-meta { margin-left:auto; color:var(--mut); font:11.5px var(--mono); }
   .flow { display:flex; align-items:flex-start; padding:16px 18px 10px; margin:0 -16px; position:sticky; top:-18px; z-index:2; background:var(--ink-1); border-bottom:1px solid var(--line); }
-  .node { flex:none; width:96px; display:flex; flex-direction:column; align-items:center; text-align:center; opacity:.5; transition:opacity .3s; }
+  .node { flex:0 1 96px; min-width:0; display:flex; flex-direction:column; align-items:center; text-align:center; opacity:.5; transition:opacity .3s; }
   .node .ic { position:relative; width:44px; height:44px; border-radius:12px; display:grid; place-items:center; color:var(--mut); background:rgba(255,255,255,.03); border:1px solid var(--line-2); transition:all .3s; }
   .node b { font-size:12px; font-weight:500; margin-top:7px; }
   .node small { font:10.5px var(--mono); color:var(--mut); line-height:1.35; min-height:29px; overflow-wrap:anywhere; padding:0 2px; }
@@ -331,8 +331,8 @@
     #form button { padding:0 15px; } .send-txt { display:none; }
     .live-run { padding:10px 12px 8px; }
     .flow { position:relative; top:auto; margin:0 -12px; padding:12px 8px 8px; }
-    .node { width:50px; } .node small { display:none; }
-    .node .ic { width:36px; height:36px; border-radius:10px; } .node b { font-size:11px; margin-top:5px; }
+    .node { flex-basis:50px; } .node small { display:none; } .link { min-width:4px; }
+    .node .ic { width:36px; height:36px; border-radius:10px; } .node b { font-size:9.5px; margin-top:5px; }
     .node.on .ic::after { inset:-5px; border-radius:14px; }
     .link { min-width:4px; margin-top:17px; }
     .stage { position:relative; top:auto; height:230px; margin:0 -12px; }
@@ -423,7 +423,9 @@ const EXAMPLES = [
   ["A dApp wants a signature", "A dApp asks me to sign this. Is it safe?\n" + DRAINER],
 ];
 const RPC = "http://127.0.0.1:8545";
-const conversationId = crypto.randomUUID();
+// Kept for this tab, so a refresh continues the chat; the server holds the turns.
+let conversationId = sessionStorage.getItem("chat") || crypto.randomUUID();
+sessionStorage.setItem("chat", conversationId);
 const $ = id => document.getElementById(id);
 
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
@@ -436,6 +438,7 @@ const sleep = t => new Promise(r => setTimeout(r, t));
 function ms(t) { return t < 1000 ? Math.round(t) + " ms" : (t / 1000).toFixed(1) + " s"; }
 const svg = (paths, size = 18) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
 const ICON = {
+  coord: '<circle cx="12" cy="5" r="2.2"/><circle cx="5" cy="19" r="2.2"/><circle cx="12" cy="19" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="M12 7.2v9.6M12 12H7a2 2 0 0 0-2 2v2.8M12 12h5a2 2 0 0 1 2 2v2.8"/>',
   agent: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/>',
   wallet: '<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18"/><circle cx="16.5" cy="14.5" r="1"/>',
   guard: '<path d="M12 3l7 3v5c0 4.6-3 8.3-7 10-4-1.7-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/>',
@@ -444,7 +447,11 @@ const ICON = {
   ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', fail: '<path d="M6 6l12 12M18 6L6 18"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
 };
-const NODES = [["agent", "Agent", "9 tools"], ["wallet", "Wallet", "EIP-712 signer"], ["guard", "Guard", "signature · policy · nonce"],
+// The coordinator hands each message to specialists; each has only the wallet tools of its job (Agent.java).
+const AGENTS = { COORDINATOR: ["Coordinator", "no wallet tools"], TRADER: ["Trader", "balances · quote · swap · wrap"],
+                 ORDERS: ["Orders", "balances · draft · list · cancel"], RISK: ["Risk", "signature check only"] };
+const agentName = keys => String(keys || "").split(",").map(k => (AGENTS[k] || ["Agent"])[0]).join(" + ");
+const NODES = [["coord", "Coordinator", "picks the agent"], ["agent", "Agent", "Trader · Orders · Risk"], ["wallet", "Wallet", "EIP-712 signer"], ["guard", "Guard", "signature · policy · nonce"],
                ["dex", "DEXes", "PancakeSwap · Uniswap"], ["anvil", "Anvil", "BSC fork · 31337"]];
 const ORDER = NODES.map(n => n[0]);
 // What each wallet stage is called, which parts of the path it touches, and which part a failure belongs to.
@@ -527,7 +534,7 @@ function Stage(host) {
   const venueOf = route => venues.find(v => route === v.name || String(route).startsWith(v.name + " ")) || venues[0];
   const tier = (v, route) => String(route).slice(v.name.length).trim() || "pair";
   const parts = {
-    agent: piece(...AT.agent, "agent", `<div class="pi">${svg(ICON.agent, 18)}</div><b>Agent</b><small>5 tools</small>`),
+    agent: piece(...AT.agent, "agent", `<div class="pi">${svg(ICON.agent, 18)}</div><b>Trader</b><small>5 tools</small>`),
     wallet: piece(...AT.wallet, "wallet", `<div class="pi">${svg(ICON.wallet, 18)}</div><b>Your wallet</b><small>${short(walletAddr) || "agent wallet"}</small>`),
     gate: piece(...AT.gate, "gate", `<div class="pi">${svg(ICON.guard, 18)}</div><b>Guard</b><small>closed</small>`),
     router: piece(...AT.router, "router", `<div class="pi">${svg(ICON.dex, 18)}</div><b>Solver</b><small>routes · bids</small>`),
@@ -608,15 +615,16 @@ function Stage(host) {
   }
 
   return async function on(ev) {
+    if (ev.type.startsWith("tool") && ev.name !== "swap" && ev.name !== "quote_swap") return;   // the timeline shows the others
     if (ev.type === "think") {
-      if (ev.state === "run" && !settled) { focus("agent"); say("The agent is thinking…"); }
+      if (ev.state === "run" && !settled) { focus("agent"); say("The Trader is thinking…"); }
       return;
     }
     if (ev.type === "tool") {
       reset(ev.args && typeof ev.args === "object" ? ev.args : {});
       focus("agent", "wallet");
       wires.intent.setAttribute("class", "wire lit");
-      say(`The agent asks the wallet to ${ev.name === "swap" ? "swap" : "quote"} <b>${esc(args.amount)} ${esc(args.tokenIn)} → ${esc(args.tokenOut)}</b>`);
+      say(`The Trader asks the wallet to ${ev.name === "swap" ? "swap" : "quote"} <b>${esc(args.amount)} ${esc(args.tokenIn)} → ${esc(args.tokenOut)}</b>`);
       await fly(wires.intent, { cls: "note", sym: "call", dur: 700 });
       wires.intent.setAttribute("class", "wire done");
       return;
@@ -795,7 +803,7 @@ function Run() {
       `<div class="node" data-n="${k}"><div class="ic">${svg(ICON[k], 20)}</div><b>${name}</b><small>${cap}</small></div>`).join("")}</div>
     <ol class="steps"></ol>`);
   const list = el.querySelector(".steps"), links = [...el.querySelectorAll(".link")], open = {}, t0 = performance.now();
-  let count = 0, ended = false, firstAt = 0, lastAt = 0, lastThink = null, stage = null;
+  let count = 0, ended = false, firstAt = 0, lastAt = 0, lastThink = null, stage = null, who = "Agent", coordinated = false;
   const timer = setInterval(() => el.querySelector(".run-meta").textContent = ms(performance.now() - t0), 100);
   const node = k => el.querySelector(`.node[data-n="${k}"]`);
   const caption = (k, text) => node(k).querySelector("small").textContent = text;
@@ -935,19 +943,29 @@ function Run() {
       lastAt = at || lastAt;
       if (ev.type === "think") {
         if (ev.state === "run") {
-          activate(["agent"]);
-          lastThink = row("think", "run think", "Agent is thinking", '<span class="dots"><i></i><i></i><i></i></span>', at);
+          who = agentName(ev.agent);
+          if (ev.agent === "COORDINATOR") coordinated = true;
+          activate([ev.agent === "COORDINATOR" ? "coord" : "agent"]);
+          lastThink = row("think", "run think", who + (ev.agent === "COORDINATOR" ? " is reading the message" : " is thinking"), '<span class="dots"><i></i><i></i><i></i></span>', at);
           lastThink.timed = true;
         } else {
-          open.think.querySelector(".lbl").textContent = "Agent decided";
-          finish(open.think, "ok", "Agent answered", at);
-          caption("agent", "answered in " + ms(ev.ms));
+          open.think.querySelector(".lbl").textContent = who + " decided";
+          finish(open.think, "ok", who + " answered", at);
+          caption(ev.agent === "COORDINATOR" ? "coord" : "agent", "answered in " + ms(ev.ms));
         }
+      } else if (ev.type === "agent") {
+        const [name, can] = AGENTS[ev.agent] || ["Agent", ""];
+        if (coordinated && who === "Coordinator") lastThink.querySelector(".lbl").textContent = "Coordinator chose who acts";
+        activate(coordinated ? ["coord", "agent"] : ["agent"]);
+        node("agent").querySelector("b").textContent = name;
+        caption("agent", `${ev.tools} wallet tool${ev.tools === 1 ? "" : "s"}`);
+        finish(row(null, "handoff", `Handed to <b>${esc(name)}</b>`, "", at), "ok", coordinated ? `Its only tools: ${esc(can)}.`
+          : "The message holds pasted data, so it skipped the coordinator: this agent can only check signatures.");
       } else if (ev.type === "tool") {
-        if (lastThink) lastThink.querySelector(".lbl").textContent = "Agent chose a tool";
+        if (lastThink) lastThink.querySelector(".lbl").textContent = who + " chose a tool";
         activate(["agent", "wallet"]);
         const args = ev.args && typeof ev.args === "object" ? ev.args : {};
-        row("tool", "run tool", `Agent calls <code>${esc(describeTool(ev.name, args))}</code>`, "The wallet runs it; the agent only sees the result.", at).timed = true;
+        row("tool", "run tool", `${who} calls <code>${esc(describeTool(ev.name, args))}</code>`, "The wallet runs it; the agent only sees the result.", at).timed = true;
         caption("wallet", ev.name);
       } else if (ev.type === "step") {
         const [label, touched, blame] = STEPS[ev.step] || [esc(ev.step), ["wallet"], "wallet"];
@@ -968,9 +986,9 @@ function Run() {
         finish(open.tool, failed ? "fail" : "ok", summary(ev.name, ev.result) || null, at);
         result(ev.name, ev.result);
       } else if (ev.type === "done") {
-        if (lastThink) lastThink.querySelector(".lbl").textContent = "Agent wrote the reply";
+        if (lastThink) lastThink.querySelector(".lbl").textContent = who + " wrote the reply";
         end("ok");
-        add("msg agent", '<span class="who">Agent</span>' + md(ev.reply || "(no reply)"));
+        say(ev.agent, ev.reply);
       } else if (ev.type === "error") {
         end("error");
         add("msg error", esc(ev.error));
@@ -978,6 +996,9 @@ function Run() {
     },
   };
 }
+
+function say(agents, reply) { add("msg agent", `<span class="who">${esc(agentName(agents))}</span>` + md(reply || "(no reply)")); }
+function said(text) { add("msg user", md(text.length > 400 ? text.slice(0, 400) + "…" : text)); }
 
 // An order as the user signs it: what they asked for, next to the fields that are signed.
 const ORDER_ROWS = [["order", "Order"], ["signed", "Signed as"], ["amount", "Amount"], ["minOut", "Min out"], ["expires", "Expires"],
@@ -1094,7 +1115,7 @@ document.addEventListener("click", e => {
 async function send(text) {
   text = text.trim();
   if (!text) return;
-  add("msg user", md(text.length > 400 ? text.slice(0, 400) + "…" : text));
+  said(text);
   $("input").value = "";
   $("send").disabled = true;
   let run = null;
@@ -1142,9 +1163,24 @@ EXAMPLES.forEach(([label, prompt]) => {
 $("form").onsubmit = e => { e.preventDefault(); send($("input").value); };
 $("input").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("input").value); } };
 loadPolicy();
-add("msg agent", '<span class="who">Agent</span>' + "Hi! I'm the wallet's agent. I can show balances, quote swaps across PancakeSwap and Uniswap, swap tokens (also as limit orders " +
-    "that may fill in part), draft limit and stop-loss orders for you to sign, and check signatures. " +
-    "Each run is drawn live: the path diagram shows where the work is happening, and the timeline shows every check the wallet makes.");
+async function openChat() {
+  $("log").innerHTML = "";
+  say("COORDINATOR", "Hi! I pass your message to the agent for the job. The **Trader** shows balances, quotes across PancakeSwap and Uniswap, and swaps " +
+    "(also at a limit price, filling in part). **Orders** drafts limit and stop-loss orders for you to sign. **Risk** checks signature requests. " +
+    "Each has only its own tools, and every run is drawn live, down to each check the wallet makes. Chats are kept for a week.");
+  try { (await getJson("/api/chat/" + conversationId)).forEach(t => { said(t.message); say(t.agent, t.reply); }); }
+  catch (e) { /* the chat still works; it just starts empty */ }
+}
+const fresh = document.createElement("button");
+fresh.type = "button";
+fresh.textContent = "New chat";
+fresh.onclick = () => {
+  if ($("send").disabled) return;   // a run is still being drawn
+  sessionStorage.setItem("chat", conversationId = crypto.randomUUID());
+  openChat();
+};
+$("examples").append(fresh);
+openChat();
 refreshWallet();
 setInterval(refreshWallet, 10000);   // orders trigger and fill in the background
 $("theme-btn").addEventListener("click", () => {

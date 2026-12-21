@@ -60,3 +60,14 @@ CREATE TABLE IF NOT EXISTS orders (
   realized_out   VARCHAR(80),
   reasons        VARCHAR(1000)
 );
+
+-- Finished chat turns, so a chat survives a page refresh and a restart. Kept for a week.
+CREATE TABLE IF NOT EXISTS chat_turns (
+  id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+  conversation_id VARCHAR(64) NOT NULL,
+  created_at      TIMESTAMP WITH TIME ZONE NOT NULL,
+  message         VARCHAR NOT NULL,
+  agent           VARCHAR(40) NOT NULL,
+  reply           VARCHAR NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chat_turns_by_conversation ON chat_turns (conversation_id, id);

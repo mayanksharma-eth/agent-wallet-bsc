@@ -1,6 +1,7 @@
 package com.agentwallet;
 
 import java.math.BigInteger;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -18,6 +19,9 @@ public class Store {
 
     public record Transfer(String txHash, int logIndex, long blockNumber, String token, String fromAddr,
                            String toAddr, String amount) {}
+
+    /** One finished chat turn: what the user said, which agents answered (comma-separated) and their reply. */
+    public record ChatTurn(String message, String agent, String reply) {}
 
     /** One row of the orders table: the order as signed (raw values), plus where it stands. */
     public record OrderRow(Long id, Instant createdAt, Instant updatedAt, String status, String orderType, String signer,
@@ -67,6 +71,19 @@ public class Store {
 
     public List<Trade> trades(int limit) {
         return jdbc.sql("SELECT * FROM trades ORDER BY id DESC LIMIT ?").param(limit).query(Trade.class).list();
+    }
+
+    /** The last turns of a chat, oldest first. */
+    public List<ChatTurn> chat(String conversationId, int limit) {
+        return jdbc.sql("SELECT message, agent, reply FROM chat_turns WHERE conversation_id = ? ORDER BY id DESC LIMIT ?")
+                .params(conversationId, limit).query(ChatTurn.class).list().reversed();
+    }
+
+    /** Saves a turn, and drops every chat's turns older than a week: the page says so, and the table stays small. */
+    public void saveChat(String conversationId, ChatTurn t) {
+        jdbc.sql("DELETE FROM chat_turns WHERE created_at < ?").param(Instant.now().minus(Duration.ofDays(7))).update();
+        jdbc.sql("INSERT INTO chat_turns (conversation_id, created_at, message, agent, reply) VALUES (?, ?, ?, ?, ?)")
+                .params(conversationId, Instant.now(), t.message(), t.agent(), t.reply()).update();
     }
 
     public long insertDraft(Order o) {

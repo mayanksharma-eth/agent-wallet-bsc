@@ -24,13 +24,20 @@ Tests: `IntentSignerTest` (each field tampered), `PolicyEngineTest` (replay), `t
 
 **W5. Refusals are human-readable.** Policy blocks, order-draft refusals and order status changes each carry a sentence saying why, such as `the trigger is already met: WBNB is 449.976 USDT now (10-min TWAP)`.
 
-**W6. The agent drafts; the user signs.** The agent's tools are `get_balances`, `quote_swap`, `swap`, `wrap_bnb`, `get_trades`, `check_signature`, `draft_order`, `list_orders` and `cancel_order`. Two actions are not agent tools, only a person's click on the page or a REST call (with `X-Owner-Token` when `OWNER_TOKEN` is set):
+**W6. The agents draft; the user signs.** The agents' tools, all of them together, are `get_balances`, `quote_swap`, `swap`, `wrap_bnb`, `get_trades`, `check_signature`, `draft_order`, `list_orders` and `cancel_order`. Two actions are not agent tools, only a person's click on the page or a REST call (with `X-Owner-Token` when `OWNER_TOKEN` is set):
 - signing an order: `POST /api/orders/{id}/sign`
 - cancelling a signed order: `POST /api/orders/{id}/cancel`
 
 `cancel_order` only discards unsigned drafts. **Exception:** `swap` and `wrap_bnb`, see F1.
 
 **W7. The wallet validates and never guesses.** `Orders.draft` refuses an order with a missing or unclear pair, amount, price token, direction or trigger. It also refuses one whose trigger is already met, or whose pair has no allowlisted oracle pool. The system prompt tells the agent to ask instead of filling fields in, but the refusal comes from the server, not from the prompt.
+
+**W8. Each chat agent has only its own tools, and pasted data never reaches one that can act.** The coordinator has no wallet tools and only hands messages on. The Trader has `get_balances`, `quote_swap`, `swap`, `wrap_bnb` and `get_trades`; Orders has `get_balances`, `draft_order`, `list_orders` and `cancel_order`; Risk has `check_signature`. The lists are in `Agent`, and `ChatController.runTool` refuses any other call, whatever the model asks for.
+- A message with pasted JSON goes to Risk without asking a model, and Risk always works alone.
+- What was said to Risk, and its answer, are left out of what the other agents read later in the chat.
+
+The test for pasted data is a `{` in the message. An attack pasted as plain prose still reaches the coordinator, and then the policy, the simulation and the user's own signature on orders are what limit it. MCP clients are not split up: they get all nine tools.
+Tests: `ChatControllerTest` (offered tools, a call to another agent's tool, pasted data).
 
 ## Limit and stop-loss orders
 
@@ -77,7 +84,7 @@ Statuses run `DRAFT → OPEN → TRIGGERED → FILLED | CANCELLED | EXPIRED`.
 
 ## Follow-ups: known breaks
 
-**F1. `swap` and `wrap_bnb` still sign on the server, from an agent tool. This breaks W6 for them.** When the agent calls either, `WalletService` builds the `SwapIntent` and signs it with the wallet key in the same call. `wrap_bnb` follows `swap` here, and its BNB per-trade cap bounds what one call can wrap. The signature proves the intent was not changed between signing and execution. It does not prove that a person approved it. Orders don't have this gap: the agent can only draft them.
+**F1. `swap` and `wrap_bnb` still sign on the server, from an agent tool. This breaks W6 for them.** When the Trader (or an MCP client) calls either, `WalletService` builds the `SwapIntent` and signs it with the wallet key in the same call. `wrap_bnb` follows `swap` here, and its BNB per-trade cap bounds what one call can wrap. The signature proves the intent was not changed between signing and execution. It does not prove that a person approved it. Orders don't have this gap: the agent can only draft them.
 Fix: give swaps the order flow (the agent drafts, the user signs on the page), or sign them with a scoped session key that is not the wallet's key. Not changed in the orders work.
 
 **F2. Orders are signed by the server-held key on the user's click.** The demo has one key, so the click is the approval, guarded by `OWNER_TOKEN` on the public demo. Signing in the user's own wallet (for example `eth_signTypedData_v4` in the browser) would leave the server unable to sign at all.

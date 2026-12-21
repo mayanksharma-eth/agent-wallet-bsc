@@ -50,7 +50,8 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
 | [`SignatureGuard`](src/main/java/com/agentwallet/SignatureGuard.java) | Permit / Permit2 / unknown typed-data risk |
 | [`TransferIndexer`](src/main/java/com/agentwallet/TransferIndexer.java) | Transfer log poller |
 | [`WalletTools`](src/main/java/com/agentwallet/WalletTools.java) | MCP tools |
-| [`ChatController`](src/main/java/com/agentwallet/ChatController.java) and [`index.html`](src/main/resources/static/index.html) | Chat demo: Gemini calling the same tools, drawn live |
+| [`ChatController`](src/main/java/com/agentwallet/ChatController.java) and [`index.html`](src/main/resources/static/index.html) | Chat demo: a coordinator and three specialist agents on Gemini calling the same tools, drawn live |
+| [`Agent`](src/main/java/com/agentwallet/Agent.java) | The chat's agents: each one's tools and instructions, and which messages skip the coordinator |
 | [`Orders`](src/main/java/com/agentwallet/Orders.java) and [`Order`](src/main/java/com/agentwallet/Order.java) | Limit and stop-loss orders: draft, sign (on the user's click), cancel, index status, exact Permit2 allowances |
 | [`OrderSolver`](src/main/java/com/agentwallet/OrderSolver.java) | Watches open orders, lets the solvers bid, sends `fill` through the settlement RPC |
 | [`MandateOrders.sol`](contracts/src/MandateOrders.sol) | The settlement contract: Permit2 witness transfer, TWAP trigger, allowlisted oracle pools and routers, balance-delta minimum |
@@ -397,7 +398,20 @@ allowance(wallet, SwapRouter02) afterwards: 0
 
 ## Chat demo
 
-A web page where anyone can chat with an AI agent that runs this wallet. The agent (Gemini, on Google's free tier) gets the same tools as the MCP server and nothing else, so every swap it makes goes through the checks above. [`ChatController`](src/main/java/com/agentwallet/ChatController.java) runs the tool loop itself against Gemini's OpenAI-compatible endpoint: Gemini signs each tool call and needs that signature sent back, which Spring AI 1.0's OpenAI client drops. Each turn is drawn live. `/api/chat` streams Server-Sent Events as the agent thinks, calls a tool, and as each wallet stage runs: quote, sign, signature, policy, nonce, approve, simulate, send. For swaps and quotes, the page draws a 3D stage: the fork as a platform with the wallet, the Guard gate, the Solver and one card per DEX standing on it. The DEX cards light up with their best quotes. Then the solvers bid, and the DEXes in the winning plan rise with their share of the trade. A ghost coin makes each leg's dry run. Then one coin per leg travels to its pool and the output coin returns, using the amounts from the receipts' Transfer events. A blocked intent bounces off the closed gate, and a reverted dry run bursts at its DEX. Other turns get a flat path diagram (Agent → Wallet → Guard → DEXes → Anvil). Under either is a timeline with each stage's real data: every pool's quote, every solver's bid, the signed intent, each router call and its calldata, and each leg's block, gas and tx hash, with a copyable `cast run` command to trace it. Steps are played at a readable pace, and the durations shown are the server's. Every attempt ends as FILLED, PARTIAL, BLOCKED or FAILED with the wallet's own reasons, next to the live balances and the policy.
+A web page where anyone can chat with the AI agents that run this wallet. They are Gemini, on Google's free tier, and get the same tools as the MCP server and nothing else, so every swap goes through the checks above. A coordinator reads each message and hands it to the agent for the job, or to two in turn:
+
+| Agent | Tools |
+|---|---|
+| Coordinator | none; it only hands messages on |
+| Trader | `get_balances`, `quote_swap`, `swap`, `wrap_bnb`, `get_trades` |
+| Orders | `get_balances`, `draft_order`, `list_orders`, `cancel_order` |
+| Risk | `check_signature` |
+
+The split is a security boundary, enforced in code rather than in the prompt. A pasted signature request can carry text written to trick an AI, so a message with pasted JSON skips the coordinator and goes straight to Risk, which has no tool that moves funds, and the other agents never see it later in the chat.
+
+ [`ChatController`](src/main/java/com/agentwallet/ChatController.java) runs the tool loop itself against Gemini's OpenAI-compatible endpoint: Gemini signs each tool call and needs that signature sent back, which Spring AI 1.0's OpenAI client drops. Each turn is drawn live. `/api/chat` streams Server-Sent Events as the agent thinks, calls a tool, and as each wallet stage runs: quote, sign, signature, policy, nonce, approve, simulate, send. For swaps and quotes, the page draws a 3D stage: the fork as a platform with the wallet, the Guard gate, the Solver and one card per DEX standing on it. The DEX cards light up with their best quotes. Then the solvers bid, and the DEXes in the winning plan rise with their share of the trade. A ghost coin makes each leg's dry run. Then one coin per leg travels to its pool and the output coin returns, using the amounts from the receipts' Transfer events. A blocked intent bounces off the closed gate, and a reverted dry run bursts at its DEX. Other turns get a flat path diagram (Coordinator → Agent → Wallet → Guard → DEXes → Anvil). Under either is a timeline with each stage's real data: every pool's quote, every solver's bid, the signed intent, each router call and its calldata, and each leg's block, gas and tx hash, with a copyable `cast run` command to trace it. Steps are played at a readable pace, and the durations shown are the server's. Every attempt ends as FILLED, PARTIAL, BLOCKED or FAILED with the wallet's own reasons, next to the live balances and the policy.
+
+Chats are saved in the wallet's H2 database for a week, under a random id the browser tab holds, so a refresh or an app restart doesn't lose them. "New chat" starts over. The agents see the last 20 turns.
 
 The Policy panel on the page edits the live policy: the routing mode, the max slippage and each token's per-trade cap, including the most BNB one wrap may take. A change applies to the next swap and lasts until the app restarts; `wallet.policy` in `application.yml` sets the starting values. The agent cannot change it: it has no tool for that, and the endpoint is only on the REST side. With `OWNER_TOKEN` set, as on the public demo server, the panel also asks for the owner password.
 
@@ -472,7 +486,8 @@ A swap that is in flight when the keeper resets the fork fails, and trade histor
 | POST | `/api/orders/{id}/cancel` | Discard a draft, or invalidate a signed order's Permit2 nonce on-chain. Same header rule |
 | GET | `/api/orders` | Orders, newest first, with status, summary, fill transaction and reasons |
 | GET | `/api/orders/oracles` | Each allowlisted oracle pool with its pair and current TWAP over both windows, read through the order contract as a draft reads it |
-| POST | `/api/chat` `{conversationId, message}` | Chat demo: streams the turn as Server-Sent Events (`think`, `tool`, `step`, `tool_done`, then `done` with the reply and swap attempts, or `error`) |
+| POST | `/api/chat` `{conversationId, message}` | Chat demo: streams the turn as Server-Sent Events (`think`, `agent`, `tool`, `step`, `tool_done`, then `done` with the reply and swap attempts, or `error`) |
+| GET | `/api/chat/{conversationId}` | A saved chat's last 20 turns: `message`, `agent`, `reply` |
 
 Large integers in an intent are JSON strings, so no client rounds them through a double.
 
@@ -549,6 +564,8 @@ mvn -B test   # 25 tests, no Spring context, no network
 - **`SignatureGuardTest`:** [`demo/permit2-drainer.json`](demo/permit2-drainer.json) is HIGH, and an AgentWallet SwapIntent is LOW.
 - **`SolverTest`:** two constant-product pools on different DEXes. A 0.1 WBNB trade stays in one pool because a split doesn't pay for its extra leg. 100 WBNB splits 50/50 with every wei routed, and `best` mode never splits. A limit price fills only the parts that pay it (40 of 100 WBNB), and a limit above every price fills nothing.
 
+- **`ChatControllerTest`:** against a local stand-in for the model API. Each agent is offered only its own tools and refused another's; pasted JSON goes straight to Risk and stays out of the other agents' memory; a chat is remembered by its id and a failed turn is not. An overloaded, out-of-quota or retired model hands over to the next.
+
 CI runs `mvn -B test` on every push.
 
 The contract has 18 Forge tests on a BSC fork. They need an RPC, so CI doesn't run them:
@@ -583,7 +600,7 @@ cd contracts && forge test --fork-url http://127.0.0.1:8545 -j 1
 - **The transfer indexer's cursor is in memory and starts at the chain head on boot.** Transfers made while the service is down are not backfilled, and native BNB transfers are not indexed.
 - **One wallet, and sends are serialised by a single lock.**
 - **No authentication on REST, MCP or chat.** Only policy changes can be locked, with `OWNER_TOKEN`. The server binds to `127.0.0.1`. `demo/chat-demo.sh` and the public demo server deliberately open it to the internet: fork only, test funds, and anyone with the link can sign and execute swaps on the demo wallet and use your free-tier model quota, within the per-visitor chat limit.
-- **The chat demo shares one wallet.** Everyone with the link sees the same balances and trades, and can edit the live policy unless `OWNER_TOKEN` is set. Chats go to Google under the Gemini free-tier terms, and its rate limits apply.
+- **The chat demo shares one wallet.** Everyone with the link sees the same balances and trades, and can edit the live policy unless `OWNER_TOKEN` is set. Chats go to Google under the Gemini free-tier terms, and its rate limits apply: 15 calls a minute per model when last checked, and a message takes about 3 (one to pick the agent, two for the agent). When one model runs out, the next in `chat.models` takes over.
 
 ## License
 
