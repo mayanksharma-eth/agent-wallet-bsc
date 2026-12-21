@@ -11,14 +11,16 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
 
 ## Architecture
 
-<img width="1752" height="897" alt="Architecture diagram" src="docs/architecture.png" />
+<img width="1760" height="1236" alt="Architecture: the chat page reaches a coordinator, which hands each message to the Trader, Orders or Risk agent; pasted JSON goes straight to Risk. The agents and MCP clients call WalletTools, scripts call WalletController, and both lead to WalletService, Orders and SignatureGuard, then the BSC fork." src="docs/architecture.png" />
 
 ```
-   AI agent (Claude Desktop / Code, any MCP client)        scripts, curl
+   MCP client (Claude Desktop / Code, any other)           scripts, curl, chat page
                 │ MCP over SSE  /sse                             │ REST  /api
                 ▼                                                ▼
  ┌──────────────────────────────── Agent Wallet (Spring Boot) ────────────────────────────────┐
- │  WalletTools (8 @Tool methods)                      WalletController                       │
+ │  Chat agents: Coordinator ─► Trader · Orders · Risk (pasted JSON goes straight to Risk)    │
+ │              ▼ each agent only its own tools                                               │
+ │  WalletTools (9 @Tool methods)                      WalletController                       │
  │              └──────────────────────┬──────────────────────┘                               │
  │                               WalletService                                                │
  │  sign     quote every pool ─► solvers bid ─► SwapIntent{tokenIn, tokenOut, amountIn,       │

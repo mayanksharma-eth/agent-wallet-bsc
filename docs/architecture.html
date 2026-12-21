@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<!-- Source of architecture.png. After an edit, render it from the repo root with:
+     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars \
+       --window-size=1760,1236 --force-device-scale-factor=2 --screenshot=docs/architecture.png docs/architecture.html -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Agent Wallet architecture</title>
+<style>
+  * { box-sizing:border-box; margin:0; }
+  body { width:1760px; height:1236px; position:relative; background:#fff; color:#14182b; font:17px/1.32 "Helvetica Neue",Arial,sans-serif; }
+  body > div, body > svg { position:absolute; }
+  h2 { font-size:22px; line-height:1.2; } h3 { font-size:18px; line-height:1.25; }
+  small { font-size:15.5px; color:#3b4260; } code { font:14.5px/1.2 Menlo,monospace; }
+  .card { border-radius:16px; padding:14px 18px; border:1.5px solid; box-shadow:0 3px 8px rgba(30,40,90,.08); }
+  .violet { background:#eeeafe; border-color:#b7a8f5; } .blue { background:#e6effd; border-color:#a4c3f3; }
+  .white { background:#fff; border-color:#c9d0e6; } .gold { background:#fff; border-color:#e6b645; }
+  .rose { background:#fdeceb; border-color:#eba19b; }
+  .pill { border-radius:22px; height:40px; line-height:40px; text-align:center; color:#fff; font-weight:600; font-size:17px; }
+  .chips { display:flex; flex-wrap:wrap; gap:7px; margin-top:8px; }
+  .chips code { font-size:13px; background:#fff; border:1px solid #c9d0e6; border-radius:8px; padding:5px 9px; }
+  ol { padding-left:22px; margin-top:4px; font-size:15.5px; }
+  svg { left:0; top:0; } path { fill:none; stroke:#2b2f77; stroke-width:2.6; }
+</style>
+
+<!-- callers -->
+<div class="card violet" style="left:60px;top:22px;width:400px;height:96px"><h2>Chat page</h2><small>demo.mandate.fund, every step drawn live</small></div>
+<div class="card white" style="left:510px;top:22px;width:410px;height:96px"><h2>Gemini, free tier</h2><small>3 models: if one is busy, the next takes over</small></div>
+<div class="card violet" style="left:975px;top:22px;width:345px;height:96px"><h2>MCP clients</h2><small>Claude Desktop, Claude Code, any other</small></div>
+<div class="card blue" style="left:1370px;top:22px;width:330px;height:96px"><h2>Scripts, curl</h2><small>and the page's own buttons</small></div>
+
+<!-- the service -->
+<div style="left:40px;top:206px;width:1680px;height:806px;border-radius:30px;border:3px solid #6cbf4b;background:#f1faf3"></div>
+<div style="left:715px;top:220px;width:432px;text-align:center;font-size:27px"><b>Agent Wallet</b> (Spring Boot)</div>
+
+<div class="card" style="left:70px;top:268px;width:850px;height:386px;background:#f6f3ff;border-color:#b7a8f5;padding-left:46px"><h2>Chat agents <small style="font-weight:400">ChatController runs them, Agent lists each one's tools</small></h2></div>
+<div class="card violet" style="left:116px;top:330px;width:196px;height:212px;border-color:#7c5cf0"><h3>Coordinator</h3><small>Reads the message and hands it to the agent for the job, or to Trader and Orders in turn.<br><b>No wallet tools</b></small></div>
+<div class="card white" style="left:372px;top:318px;width:524px;height:92px"><h3>Trader</h3><div class="chips"><code>get_balances</code><code>quote_swap</code><code>swap</code><code>wrap_bnb</code><code>get_trades</code></div></div>
+<div class="card white" style="left:372px;top:424px;width:524px;height:92px"><h3>Orders</h3><div class="chips"><code>get_balances</code><code>draft_order</code><code>list_orders</code><code>cancel_order</code></div></div>
+<div class="card rose" style="left:372px;top:530px;width:524px;height:108px"><h3>Risk <small style="font-weight:400">works alone, and can't move funds</small></h3><div class="chips"><code>check_signature</code></div></div>
+<div style="left:116px;top:570px;width:210px;font-size:15.5px;line-height:1.25;color:#b3261e"><b>Pasted JSON</b> skips the Coordinator</div>
+
+<div class="card blue" style="left:975px;top:268px;width:345px;height:386px"><h2>WalletTools</h2><small>9 tools, one code path for chat and MCP</small>
+  <ul style="padding-left:20px;margin-top:14px;font-size:16.5px;line-height:1.4"><li>A chat agent can call only its own; the server refuses the rest</li><li style="margin-top:8px">An MCP client gets all nine</li><li style="margin-top:8px">No tool signs an order or changes the policy</li></ul></div>
+<div class="card blue" style="left:1370px;top:268px;width:320px;height:386px"><h2>WalletController</h2>
+  <div class="chips" style="flex-direction:column;align-items:flex-start"><code>/api/quote</code><code>/api/intents</code><code>/api/intents/execute</code><code>/api/signatures/check</code><code>/api/orders</code></div>
+  <div style="margin-top:14px;font-size:16px"><b>For a person, not an agent:</b></div><div class="chips"><code>/api/orders/{id}/sign</code><code>/api/wallet/policy</code></div></div>
+
+<div class="card blue" style="left:70px;top:706px;width:800px;height:252px"><h2>WalletService <small style="font-weight:400">swaps</small></h2></div>
+<div class="card white" style="left:92px;top:752px;width:212px;height:186px"><h3>Quote and solve</h3><small>Dexes quotes every pool. Solvers bid: one pool, a split or a partial fill.</small></div>
+<div class="card white" style="left:340px;top:752px;width:212px;height:186px"><h3>Sign the intent</h3><small>IntentSigner signs a SwapIntent with EIP-712. Domain: AgentWallet, version 1, chain 31337.</small></div>
+<div class="card white" style="left:588px;top:752px;width:262px;height:186px;padding-right:8px"><h3>Execute</h3><ol><li>Check the signature</li><li>Bid again, PolicyEngine</li><li>Burn the nonce</li><li>Approve the exact amount</li><li>Simulate every leg</li><li>Send</li></ol></div>
+
+<div class="card blue" style="left:900px;top:706px;width:430px;height:252px"><h2>Orders <small style="font-weight:400">limit and stop-loss</small></h2>
+  <div style="margin-top:8px;font-size:16.5px">An agent drafts. <b>A person signs</b> a Permit2 order. Its status then follows the chain.</div>
+  <div class="card white" style="margin-top:14px;padding:12px 16px"><h3>OrderSolver</h3><small>Has its own key. Sends <code>fill()</code> once the oracle's average price (TWAP) reaches the trigger.</small></div></div>
+<div class="card blue" style="left:1370px;top:706px;width:320px;height:78px;padding-top:12px"><h3>SignatureGuard</h3><small>Risk-scores EIP-712 requests</small></div>
+<div class="card blue" style="left:1370px;top:796px;width:320px;height:78px;padding-top:12px"><h3>TransferIndexer</h3><small>ERC-20 transfers, every 3 s</small></div>
+<div class="card" style="left:1370px;top:900px;width:320px;height:94px;padding-top:12px;background:#d8e7fc;border-color:#6d9fe8"><h3>H2 database</h3><small>nonces, trades, orders, transfers, and chats for a week</small></div>
+
+<!-- the chain -->
+<div style="left:60px;top:1090px;width:1640px;height:126px;border-radius:26px;border:2px solid #efc34f;background:#fff6dc"></div>
+<div style="left:92px;top:1122px;width:250px"><h2>BSC fork</h2>Anvil, as chain 31337</div>
+<div class="card gold" style="left:350px;top:1108px;width:250px;height:90px"><h3>PancakeSwap</h3><small>V2 and V3 pools</small></div>
+<div class="card gold" style="left:624px;top:1108px;width:250px;height:90px"><h3>Uniswap</h3><small>V2 and V3 pools</small></div>
+<div class="card gold" style="left:898px;top:1108px;width:450px;height:90px"><h3>MandateOrders</h3><small>Checks trigger, route and minimum out on-chain</small></div>
+<div class="card gold" style="left:1372px;top:1108px;width:304px;height:90px"><h3>Permit2</h3><small>Checks the signature, pulls tokens</small></div>
+
+<svg width="1760" height="1236">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:#2b2f77;stroke:none"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:#c4372c;stroke:none"/></marker>
+  </defs>
+  <!-- callers in -->
+  <path d="M260 118V266" marker-end="url(#a)"/><path d="M715 120V266" marker-start="url(#a)" marker-end="url(#a)"/>
+  <path d="M1147 118V266" marker-end="url(#a)"/><path d="M1530 118V266" marker-end="url(#a)"/>
+  <!-- handoff -->
+  <path d="M312 436H342M342 572V364H370" marker-end="url(#a)"/><path d="M342 470H370" marker-end="url(#a)"/><path d="M342 572H370" marker-end="url(#a)"/>
+  <path d="M92 270V622H370" style="stroke:#c4372c;stroke-dasharray:8 6" marker-end="url(#r)"/>
+  <!-- agents to tools -->
+  <path d="M896 364H973" marker-end="url(#a)"/><path d="M896 470H973" marker-end="url(#a)"/><path d="M896 584H973" marker-end="url(#a)"/>
+  <!-- tools and routes to services -->
+  <path d="M1147 654V680M1530 654V680M470 680H1530M470 680V704" marker-end="url(#a)"/><path d="M1115 680V704" marker-end="url(#a)"/><path d="M1530 680V704" marker-end="url(#a)"/>
+  <!-- inside WalletService -->
+  <path d="M304 845H338" marker-end="url(#a)"/><path d="M552 845H586" marker-end="url(#a)"/>
+  <!-- to H2 -->
+  <path d="M1530 874V898" marker-end="url(#a)"/><path d="M1330 928H1368" marker-start="url(#a)" marker-end="url(#a)"/>
+  <path d="M800 960V980H1368" marker-start="url(#a)" marker-end="url(#a)"/>
+  <!-- to the chain -->
+  <path d="M470 958V1088" marker-end="url(#a)"/><path d="M1115 958V974M1115 986V1106" marker-end="url(#a)"/><path d="M1348 1153H1370" marker-end="url(#a)"/>
+</svg>
+<div class="pill" style="left:125px;top:142px;width:270px;background:#6a45e0">Chat &nbsp;/api/chat</div>
+<div class="pill" style="left:580px;top:142px;width:270px;background:#55607f">Model calls</div>
+<div class="pill" style="left:1022px;top:142px;width:250px;background:#6a45e0">MCP (SSE) &nbsp;/sse</div>
+<div class="pill" style="left:1425px;top:142px;width:210px;background:#2f7de1">REST &nbsp;/api</div>
+<div class="pill" style="left:355px;top:1030px;width:230px;background:#4a3fae">web3j JSON-RPC</div>
+<div class="pill" style="left:985px;top:1030px;width:260px;background:#4a3fae">fill() by settlement RPC</div>
+</html>
