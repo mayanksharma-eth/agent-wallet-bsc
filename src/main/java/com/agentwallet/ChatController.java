@@ -13,10 +13,13 @@ import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,7 +63,7 @@ public class ChatController {
 
     private final RestClient api;
     private final List<String> models;
-    private volatile int current;   // the model that answered last: tried first, so an outage costs one failed call, not one per call
+    private final Map<String, Long> restingUntil = new ConcurrentHashMap<>();   // model -> epoch ms: a model that failed is asked last until then
     private final boolean hasKey;
     private final ObjectMapper json;
     private final Store store;
@@ -73,7 +76,7 @@ public class ChatController {
                           @Value("${chat.base-url}") String baseUrl,
                           @Value("${chat.api-key}") String apiKey,
                           @Value("${chat.models}") List<String> models,
-                          @Value("${chat.per-minute:6}") int perMinute) throws JsonProcessingException {
+                          @Value("${chat.per-minute:4}") int perMinute) throws JsonProcessingException {
         var http = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build());
         http.setReadTimeout(Duration.ofSeconds(12));   // answers take 1 to 9 s; an overloaded free-tier model can hang, so move on to the next one
         this.api = RestClient.builder().requestFactory(http).baseUrl(baseUrl)
@@ -139,9 +142,10 @@ public class ChatController {
         long before = store.trades(1).stream().findFirst().map(Trade::id).orElse(0L);
         try {
             List<ChatTurn> past = conversationId == null ? List.of() : store.chat(conversationId, MEMORY_TURNS);
-            List<Agent> team = List.of(Agent.RISK);
+            Agent plain = Agent.pasted(message) ? Agent.RISK : Agent.plain(message);
+            List<Agent> team = plain == null ? List.of() : List.of(plain);
             String reply = "";
-            if (!Agent.pasted(message)) {
+            if (plain == null) {
                 JsonNode answer = think(Agent.COORDINATOR, messages(Agent.COORDINATOR, past, message, ""), out);
                 var handoffs = new ArrayList<JsonNode>();
                 answer.path("tool_calls").forEach(c -> handoffs.add(parse(c.path("function").path("arguments").asText("{}"))));
@@ -151,7 +155,7 @@ public class ChatController {
             }
             var replies = new ArrayList<String>();
             for (Agent agent : team) {
-                send(out, Map.of("type", "agent", "agent", agent, "tools", agent.tools.size()));
+                send(out, Map.of("type", "agent", "agent", agent, "tools", agent.tools.size(), "pasted", Agent.pasted(message)));
                 String note = team.size() == 1 ? "" : "\n\n(Note from the coordinator: this message also has work for " + team.stream().filter(a -> a != agent)
                         .map(Agent::name).collect(Collectors.joining(" and ")) + (replies.isEmpty() ? ", who acts after you."
                         : ", who already did it and told the user: \"" + replies.getLast() + "\"")
@@ -239,27 +243,30 @@ public class ChatController {
 
     /**
      * One model call. A model that is overloaded (503), out of quota (429), retired (404) or hanging hands over to the
-     * next in chat.models: free-tier capacity and quota are per model. After two rounds the visitor gets a plain message.
+     * next in chat.models: free-tier capacity and quota are per model. It then rests, so the next calls don't wait on it,
+     * and the first models are used again as soon as they can be: later ones may allow only a few calls a day.
+     * After two rounds the visitor gets a plain message.
      */
     JsonNode complete(Agent agent, List<JsonNode> messages) {
         ObjectNode body = json.createObjectNode();
         body.putArray("messages").addAll(messages);
         body.set("tools", toolSpecs.get(agent));
-        int first = current;
+        long now = System.currentTimeMillis();
+        List<String> order = models.stream().sorted(Comparator.comparing(m -> restingUntil.getOrDefault(m, 0L) > now)).toList();
         for (int attempt = 0; ; attempt++) {
-            int m = (first + attempt) % models.size();
-            body.put("model", models.get(m));
+            String model = order.get(attempt % order.size());
+            body.put("model", model);
             long start = System.nanoTime();
             try {
                 JsonNode response = api.post().uri("/chat/completions").contentType(MediaType.APPLICATION_JSON)
                         .body(body.toString().getBytes(StandardCharsets.UTF_8))
                         .retrieve().body(JsonNode.class);
-                log.info("model call: {} on {}, {} ms, {} messages", agent, models.get(m), (System.nanoTime() - start) / 1_000_000, messages.size());
-                current = m;
+                log.info("model call: {} on {}, {} ms, {} messages", agent, model, (System.nanoTime() - start) / 1_000_000, messages.size());
                 return response;
             } catch (RestClientException e) {
                 if (!anotherModelMayAnswer(e)) throw e;
-                log.warn("model {} failed after {} ms: {}", models.get(m), (System.nanoTime() - start) / 1_000_000, e.getMessage());
+                restingUntil.put(model, System.currentTimeMillis() + 1000 * restSeconds(e.getMessage()));
+                log.warn("model {} failed after {} ms: {}", model, (System.nanoTime() - start) / 1_000_000, e.getMessage());
                 if (attempt == 2 * models.size() - 1) {
                     throw new IllegalStateException("none of the AI models is answering right now; try again in a minute", e);
                 }
@@ -271,6 +278,12 @@ public class ChatController {
     /** False for a request every model would refuse: malformed (400, also Gemini's answer to a bad key), 401 or 403. */
     private static boolean anotherModelMayAnswer(RestClientException e) {
         return !(e instanceof RestClientResponseException r) || !List.of(400, 401, 403).contains(r.getStatusCode().value());
+    }
+
+    /** How long Google asks to wait: seconds for a minute's quota, hours for a day's. A minute if it doesn't say. */
+    static long restSeconds(String error) {
+        var delay = Pattern.compile("retryDelay\\W+(\\d{1,6})").matcher(String.valueOf(error));
+        return delay.find() ? Long.parseLong(delay.group(1)) + 1 : 60;
     }
 
     private static void pause() {

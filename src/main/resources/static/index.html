@@ -960,7 +960,8 @@ function Run() {
         node("agent").querySelector("b").textContent = name;
         caption("agent", `${ev.tools} wallet tool${ev.tools === 1 ? "" : "s"}`);
         finish(row(null, "handoff", `Handed to <b>${esc(name)}</b>`, "", at), "ok", coordinated ? `Its only tools: ${esc(can)}.`
-          : "The message holds pasted data, so it skipped the coordinator: this agent can only check signatures.");
+          : ev.pasted ? "The message holds pasted data, so it skipped the coordinator: this agent can only check signatures."
+          : `One plain request, so no coordinator was needed. Its only tools: ${esc(can)}.`);
       } else if (ev.type === "tool") {
         if (lastThink) lastThink.querySelector(".lbl").textContent = who + " chose a tool";
         activate(["agent", "wallet"]);

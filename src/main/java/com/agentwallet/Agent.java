@@ -2,7 +2,9 @@ package com.agentwallet;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
@@ -81,6 +83,23 @@ enum Agent {
     // ponytail: a brace is the test, since typed data is JSON; an attack pasted as plain prose still reaches the coordinator
     static boolean pasted(String message) {
         return message.contains("{");
+    }
+
+    // One plain request and nothing else, start to end. "and", "then" or a comma means a second request, so it won't match.
+    private static final String AMOUNT = "(?:\\d+(?:\\.\\d+)?|half my|all my|\\d+% of my)", TOKEN = "(?:bnb|wbnb|usdt|usdc|busd|cake)";
+    private static final Pattern FOR_TRADER = Pattern.compile("(?:(?:please )?(?:quote|swap|wrap) " + AMOUNT + " " + TOKEN + " (?:to|for|into) "
+            + TOKEN + "(?: (?:and allow|with) \\d+(?:\\.\\d+)?% slippage)?|what(?:'s| is) in (?:the|my) wallet|(?:show )?my balances?)[.?!]?");
+    private static final Pattern FOR_ORDERS = Pattern.compile("(?:(?:list|show) (?:my|all) orders|my orders|(?:sell|buy) (?:" + AMOUNT + " )?" + TOKEN
+            + " (?:for|with) (?:" + AMOUNT + " )?" + TOKEN + " (?:if|when) " + TOKEN + " (?:drops|falls|rises)(?: to| by)? \\d+(?:\\.\\d+)?(?:%| "
+            + TOKEN + ")?)[.?!]?");
+
+    /**
+     * The agent for a message that is plainly one request, which saves the coordinator's model call: free quota is counted
+     * in calls. Anything else, follow-ups included, gets null and goes to the coordinator.
+     */
+    static Agent plain(String message) {
+        String m = message.strip().toLowerCase(Locale.ROOT).replace('\u2019', '\'');
+        return FOR_TRADER.matcher(m).matches() ? TRADER : FOR_ORDERS.matcher(m).matches() ? ORDERS : null;
     }
 
     /** The specialists named by the coordinator's handoff calls, in order. Risk works alone: nothing that moves funds runs beside it. */

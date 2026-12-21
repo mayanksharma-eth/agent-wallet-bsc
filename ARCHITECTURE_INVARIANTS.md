@@ -34,6 +34,7 @@ Tests: `IntentSignerTest` (each field tampered), `PolicyEngineTest` (replay), `t
 
 **W8. Each chat agent has only its own tools, and pasted data never reaches one that can act.** The coordinator has no wallet tools and only hands messages on. The Trader has `get_balances`, `quote_swap`, `swap`, `wrap_bnb` and `get_trades`; Orders has `get_balances`, `draft_order`, `list_orders` and `cancel_order`; Risk has `check_signature`. The lists are in `Agent`, and `ChatController.runTool` refuses any other call, whatever the model asks for.
 - A message with pasted JSON goes to Risk without asking a model, and Risk always works alone.
+- A message that is one plain request from start to end (`Agent.plain`) skips the coordinator to save a model call. The pasted-data check comes first, and the agent still has only its own tools.
 - What was said to Risk, and its answer, are left out of what the other agents read later in the chat.
 
 The test for pasted data is a `{` in the message. An attack pasted as plain prose still reaches the coordinator, and then the policy, the simulation and the user's own signature on orders are what limit it. MCP clients are not split up: they get all nine tools.

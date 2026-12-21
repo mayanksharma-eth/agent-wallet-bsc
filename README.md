@@ -400,7 +400,7 @@ allowance(wallet, SwapRouter02) afterwards: 0
 
 ## Chat demo
 
-A web page where anyone can chat with the AI agents that run this wallet. They are Gemini, on Google's free tier, and get the same tools as the MCP server and nothing else, so every swap goes through the checks above. A coordinator reads each message and hands it to the agent for the job, or to two in turn:
+A web page where anyone can chat with the AI agents that run this wallet. They are Gemini, on Google's free tier, and get the same tools as the MCP server and nothing else, so every swap goes through the checks above. A coordinator reads each message and hands it to the agent for the job, or to two in turn. One plain request, such as "Quote 1 WBNB to USDT", goes straight to its agent, which saves a model call:
 
 | Agent | Tools |
 |---|---|
@@ -423,7 +423,7 @@ The Policy panel on the page edits the live policy: the routing mode, the max sl
    echo 'GEMINI_API_KEY=YOUR_KEY' > .env
    ```
 
-   An exported `GEMINI_API_KEY` or `GOOGLE_API_KEY` works too. The app tries `gemini-3.1-flash-lite`, then `gemini-3.5-flash-lite`, then `gemini-3-flash-preview`: when Google answers that one is overloaded or out of free quota, the next takes over mid-conversation. Set `GEMINI_MODEL` to use another model, or your own comma-separated list.
+   An exported `GEMINI_API_KEY` or `GOOGLE_API_KEY` works too. The app tries `gemini-3.5-flash-lite`, then `gemini-3.1-flash-lite`, then `gemini-3-flash-preview`: when Google answers that one is overloaded or out of free quota, the next takes over mid-conversation, and the first is used again once Google's wait is over. Set `GEMINI_MODEL` to use another model, or your own comma-separated list.
 2. Start a fresh fork and the app (Quickstart steps 1 and 2). Run `rm -rf data` first if you want an empty trade history.
 3. Open `http://127.0.0.1:8080`, or share it with a public link:
 
@@ -460,7 +460,7 @@ The page has a button for each. To see a large split, raise the WBNB cap in the 
 Two settings exist for strangers:
 
 - **Owner password.** With `OWNER_TOKEN` set, changing the policy and signing or cancelling an order need it in the `X-Owner-Token` header. The page asks for it once per tab. Visitors can swap and have the agent draft orders, but only you can change the caps or sign an order.
-- **Chat limit.** Each visitor gets `CHAT_PER_MINUTE` messages a minute (default 6) to protect your Gemini free-tier quota. The visitor's address comes from Caddy's `X-Forwarded-For`, which Caddy sets itself, so a client can't fake it.
+- **Chat limit.** Each visitor gets `CHAT_PER_MINUTE` messages a minute (default 4) to protect your Gemini free-tier quota. The visitor's address comes from Caddy's `X-Forwarded-For`, which Caddy sets itself, so a client can't fake it.
 
 To deploy:
 
@@ -602,7 +602,7 @@ cd contracts && forge test --fork-url http://127.0.0.1:8545 -j 1
 - **The transfer indexer's cursor is in memory and starts at the chain head on boot.** Transfers made while the service is down are not backfilled, and native BNB transfers are not indexed.
 - **One wallet, and sends are serialised by a single lock.**
 - **No authentication on REST, MCP or chat.** Only policy changes can be locked, with `OWNER_TOKEN`. The server binds to `127.0.0.1`. `demo/chat-demo.sh` and the public demo server deliberately open it to the internet: fork only, test funds, and anyone with the link can sign and execute swaps on the demo wallet and use your free-tier model quota, within the per-visitor chat limit.
-- **The chat demo shares one wallet.** Everyone with the link sees the same balances and trades, and can edit the live policy unless `OWNER_TOKEN` is set. Chats go to Google under the Gemini free-tier terms, and its rate limits apply: 15 calls a minute per model when last checked, and a message takes about 3 (one to pick the agent, two for the agent). When one model runs out, the next in `chat.models` takes over.
+- **The chat demo shares one wallet.** Everyone with the link sees the same balances and trades, and can edit the live policy unless `OWNER_TOKEN` is set. Chats go to Google under the Gemini free-tier terms, and its rate limits apply, counted per model. In December 2026 `gemini-3.5-flash-lite` allowed 15 calls a minute and `gemini-3-flash-preview` only 20 a day. A message takes about 3 calls (one to pick the agent, two for the agent), or 2 when it is one plain request. When one model runs out, the next in `chat.models` takes over; when all have, visitors are asked to try again in a minute.
 
 ## License
 

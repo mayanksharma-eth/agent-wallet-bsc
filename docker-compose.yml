@@ -15,7 +15,7 @@ services:
       # one variable, never an empty second one: Spring only falls back to GOOGLE_API_KEY when GEMINI_API_KEY is absent
       GEMINI_API_KEY: ${GEMINI_API_KEY:-${GOOGLE_API_KEY:-}}
       OWNER_TOKEN: "${OWNER_TOKEN:?set OWNER_TOKEN in .env (the password for policy changes)}"
-      CHAT_PER_MINUTE: ${CHAT_PER_MINUTE:-6}
+      CHAT_PER_MINUTE: ${CHAT_PER_MINUTE:-4}
     volumes:
       - app-data:/app/data
     depends_on: [anvil]

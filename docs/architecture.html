@@ -33,7 +33,7 @@
 <div style="left:715px;top:220px;width:432px;text-align:center;font-size:27px"><b>Agent Wallet</b> (Spring Boot)</div>
 
 <div class="card" style="left:70px;top:268px;width:850px;height:386px;background:#f6f3ff;border-color:#b7a8f5;padding-left:46px"><h2>Chat agents <small style="font-weight:400">ChatController runs them, Agent lists each one's tools</small></h2></div>
-<div class="card violet" style="left:116px;top:330px;width:196px;height:212px;border-color:#7c5cf0"><h3>Coordinator</h3><small>Reads the message and hands it to the agent for the job, or to Trader and Orders in turn.<br><b>No wallet tools</b></small></div>
+<div class="card violet" style="left:116px;top:330px;width:196px;height:226px;border-color:#7c5cf0"><h3>Coordinator</h3><small>Reads the message and hands it to the right agent, or to Trader and Orders in turn. One plain request skips it.<br><b>No wallet tools</b></small></div>
 <div class="card white" style="left:372px;top:318px;width:524px;height:92px"><h3>Trader</h3><div class="chips"><code>get_balances</code><code>quote_swap</code><code>swap</code><code>wrap_bnb</code><code>get_trades</code></div></div>
 <div class="card white" style="left:372px;top:424px;width:524px;height:92px"><h3>Orders</h3><div class="chips"><code>get_balances</code><code>draft_order</code><code>list_orders</code><code>cancel_order</code></div></div>
 <div class="card rose" style="left:372px;top:530px;width:524px;height:108px"><h3>Risk <small style="font-weight:400">works alone, and can't move funds</small></h3><div class="chips"><code>check_signature</code></div></div>
