@@ -407,7 +407,7 @@ The Policy panel on the page edits the live policy: the routing mode, the max sl
    echo 'GEMINI_API_KEY=YOUR_KEY' > .env
    ```
 
-   An exported `GEMINI_API_KEY` or `GOOGLE_API_KEY` works too. The model defaults to `gemini-3.1-flash-lite`; set `GEMINI_MODEL` to use another.
+   An exported `GEMINI_API_KEY` or `GOOGLE_API_KEY` works too. The app tries `gemini-3.1-flash-lite`, then `gemini-3.5-flash-lite`, then `gemini-3-flash-preview`: when Google answers that one is overloaded or out of free quota, the next takes over mid-conversation. Set `GEMINI_MODEL` to use another model, or your own comma-separated list.
 2. Start a fresh fork and the app (Quickstart steps 1 and 2). Run `rm -rf data` first if you want an empty trade history.
 3. Open `http://127.0.0.1:8080`, or share it with a public link:
 

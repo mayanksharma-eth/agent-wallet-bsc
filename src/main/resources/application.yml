@@ -40,7 +40,9 @@ spring:
 chat:
   base-url: https://generativelanguage.googleapis.com/v1beta/openai
   api-key: ${GEMINI_API_KEY:${GOOGLE_API_KEY:}}
-  model: ${GEMINI_MODEL:gemini-3.1-flash-lite}   # free tier, fast, reliable tool calls in testing (Dec 2026)
+  # Tried in order: when one is overloaded, out of quota or retired, the next takes over. All free tier, and each can
+  # continue a conversation another one started (Dec 2026).
+  models: ${GEMINI_MODEL:gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-3-flash-preview}
   per-minute: ${CHAT_PER_MINUTE:6}   # messages per visitor address per minute (0 = no limit): protects the free model quota
 
 # Addresses are quoted on purpose: unquoted 0x... values are parsed by YAML as hex integers.

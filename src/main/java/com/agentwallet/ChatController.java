@@ -33,6 +33,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 /**
@@ -75,7 +76,8 @@ public class ChatController {
     private static final Logger log = LoggerFactory.getLogger(ChatController.class);
 
     private final RestClient api;
-    private final String model;
+    private final List<String> models;
+    private volatile int current;   // the model that answered last: tried first, so an outage costs one failed call, not one per call
     private final boolean hasKey;
     private final ObjectMapper json;
     private final Store store;
@@ -89,13 +91,14 @@ public class ChatController {
     public ChatController(WalletTools walletTools, Store store, ObjectMapper json,
                           @Value("${chat.base-url}") String baseUrl,
                           @Value("${chat.api-key}") String apiKey,
-                          @Value("${chat.model}") String model,
+                          @Value("${chat.models}") List<String> models,
                           @Value("${chat.per-minute:6}") int perMinute) throws JsonProcessingException {
         var http = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build());
-        http.setReadTimeout(Duration.ofSeconds(45));   // an overloaded free-tier model can hang; fail with a message instead
+        http.setReadTimeout(Duration.ofSeconds(20));   // an overloaded free-tier model can hang; move on to the next one instead
         this.api = RestClient.builder().requestFactory(http).baseUrl(baseUrl)
                 .defaultHeader("Authorization", "Bearer " + apiKey).build();
-        this.model = model;
+        if (models.isEmpty()) throw new IllegalStateException("chat.models must name at least one model");
+        this.models = models;
         this.hasKey = !apiKey.isBlank();
         this.json = json;
         this.store = store;
@@ -191,18 +194,51 @@ public class ChatController {
         }
     }
 
-    private JsonNode complete(List<JsonNode> history) {
-        ObjectNode body = json.createObjectNode().put("model", model);
+    /**
+     * One model call. A model that is overloaded (503), out of quota (429), retired (404) or hanging hands over to the
+     * next in chat.models: free-tier capacity and quota are per model. After two rounds the visitor gets a plain message.
+     */
+    JsonNode complete(List<JsonNode> history) {
+        ObjectNode body = json.createObjectNode();
         ArrayNode messages = body.putArray("messages");
         messages.addObject().put("role", "system").put("content", SYSTEM);
         messages.addAll(history);
         body.set("tools", toolSpecs);
-        long start = System.nanoTime();
-        JsonNode response = api.post().uri("/chat/completions").contentType(MediaType.APPLICATION_JSON)
-                .body(body.toString().getBytes(StandardCharsets.UTF_8))
-                .retrieve().body(JsonNode.class);
-        log.info("model call: {} ms, {} messages", (System.nanoTime() - start) / 1_000_000, messages.size());
-        return response;
+        int first = current;
+        for (int attempt = 0; ; attempt++) {
+            int m = (first + attempt) % models.size();
+            body.put("model", models.get(m));
+            long start = System.nanoTime();
+            try {
+                JsonNode response = api.post().uri("/chat/completions").contentType(MediaType.APPLICATION_JSON)
+                        .body(body.toString().getBytes(StandardCharsets.UTF_8))
+                        .retrieve().body(JsonNode.class);
+                log.info("model call: {}, {} ms, {} messages", models.get(m), (System.nanoTime() - start) / 1_000_000, messages.size());
+                current = m;
+                return response;
+            } catch (RestClientException e) {
+                if (!anotherModelMayAnswer(e)) throw e;
+                log.warn("model {} failed after {} ms: {}", models.get(m), (System.nanoTime() - start) / 1_000_000, e.getMessage());
+                if (attempt == 2 * models.size() - 1) {
+                    throw new IllegalStateException("none of the AI models is answering right now; try again in a minute", e);
+                }
+            }
+            if (attempt == models.size() - 1) pause();
+        }
+    }
+
+    /** False for a request every model would refuse: malformed (400, also Gemini's answer to a bad key), 401 or 403. */
+    private static boolean anotherModelMayAnswer(RestClientException e) {
+        return !(e instanceof RestClientResponseException r) || !List.of(400, 401, 403).contains(r.getStatusCode().value());
+    }
+
+    private static void pause() {
+        try {
+            Thread.sleep(2_000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted while waiting for a model", e);
+        }
     }
 
     /** Runs one tool call. Errors go back to the model as the tool's result, so it can explain them. */
