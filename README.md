@@ -47,7 +47,7 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
 | [`IntentSigner`](src/main/java/com/agentwallet/IntentSigner.java) | EIP-712 digest, sign, recover |
 | [`PolicyEngine`](src/main/java/com/agentwallet/PolicyEngine.java) | Pure checks that return human-readable reasons |
 | [`WalletService`](src/main/java/com/agentwallet/WalletService.java) | Quote, draft, sign (on the user's click) and the execute pipeline |
-| [`Dexes`](src/main/java/com/agentwallet/Dexes.java) | Every configured DEX: V2 `getAmountsOut`, QuoterV2 per V3 fee tier, and swap calldata for three router types (`StaticStruct` params) |
+| [`Dexes`](src/main/java/com/agentwallet/Dexes.java) | Every configured DEX: V2 `getAmountsOut`, QuoterV2 per V3 fee tier, two-hop routes through WBNB or USDT, and swap calldata for three router types |
 | [`Solver`](src/main/java/com/agentwallet/Solver.java) | Turns pool quotes into a plan: one pool, a greedy split or a solver competition, and partial fills at a limit price |
 | [`Chain`](src/main/java/com/agentwallet/Chain.java) | `eth_call`, and simulate-then-send |
 | [`SignatureGuard`](src/main/java/com/agentwallet/SignatureGuard.java) | Permit / Permit2 / unknown typed-data risk |
@@ -105,11 +105,13 @@ Once those pass:
 
 The wallet routes through the four DEXes in `wallet.dexes` in [`application.yml`](src/main/resources/application.yml): PancakeSwap V3 and V2, and Uniswap V3 and V2. That is 10 pools per pair: each V2 pair and each V3 fee tier. Every pool is quoted on-chain with `eth_call`, and its router is the only contract the wallet approves or calls for it.
 
+**Two-hop routes.** A pair with a thin or missing pool can still go through a hub. For each DEX and each hub (WBNB and USDT, unless one of them is a side of the trade), the wallet adds one route tokenIn → hub → tokenOut: the fee tier that pays most for the first hop, then the one that pays most for what it delivers. Both hops are one call to that DEX's own router: `swapExactTokensForTokens` along a three-token path on V2, `exactInput` with a packed path on V3. So a hop route is one leg, with one exact approval, like a single pool, and the solvers below weigh it against the direct pools. Its quote is the two pool quotes chained, which is exactly what the router pays. On the fork, 100 USDC → CAKE quoted 71.337 CAKE through PancakeSwap V3 via WBNB against 70.91 for the best direct pool, and received 71.337 to the wei.
+
 Solvers turn those quotes into a plan:
 
 | Solver | Plan |
 |---|---|
-| Single pool | The one pool that pays most for the whole amount |
+| Single pool | The one route (a pool or a two-hop path) that pays most for the whole amount |
 | PancakeSwap only, Uniswap only | The best split across that DEX's own pools |
 | Cross-DEX split | The best split across all pools |
 
@@ -590,6 +592,7 @@ mvn -B test   # 25 tests, no Spring context, no network
 - **`OrdersTest`:** what the user says against what is signed. Direction and signed price for both tokens, including the inverted case ("buy WBNB if it drops to 500" is signed as WBNB per USDT at or above 0.002); the minimum out; when a trigger is met; the summary's human and signed lines; and `fill` calldata against `cast calldata`. `IntentSignerTest` also checks an order's Permit2 witness signature against `cast wallet sign --data`.
 - **`ChainTest`:** an `eth_call` the node itself fails on, such as Anvil timing out on the upstream RPC, is asked again; a revert is not.
 - **`SignatureGuardTest`:** [`demo/permit2-drainer.json`](demo/permit2-drainer.json) is HIGH, and an AgentWallet SwapIntent is LOW.
+- **`DexesTest`:** two-hop calldata (CAKE → WBNB → USDT) against `cast calldata` for PancakeSwap V2, PancakeSwap V3's `exactInput` and Uniswap's SwapRouter02 `multicall`.
 - **`SolverTest`:** two constant-product pools on different DEXes. A 0.1 WBNB trade stays in one pool because a split doesn't pay for its extra leg. 100 WBNB splits 50/50 with every wei routed, and `best` mode never splits. A limit price fills only the parts that pay it (40 of 100 WBNB), and a limit above every price fills nothing.
 
 - **`ChatControllerTest`:** against a local stand-in for the model API. Each agent is offered only its own tools and refused another's; pasted JSON goes straight to Risk and stays out of the other agents' memory; a chat is remembered by its id and a failed turn is not. An overloaded, out-of-quota or retired model hands over to the next.
@@ -614,9 +617,9 @@ cd contracts && forge test --fork-url http://127.0.0.1:8545 -j 1
 - **Fork only.** The key is Anvil account #0, in plain config. There is no KMS, HSM or key rotation, and it has not been run on mainnet.
 - **One key does two jobs.** It signs intents, on the user's click, and sends transactions. The click is the approval: the server holds the key, guarded by `OWNER_TOKEN` on the public demo. In production the user would sign in their own wallet (`eth_signTypedData_v4`), and the server could not sign at all.
 - **A split is several transactions, not one atomic swap.** Every leg is simulated before any is sent, but a leg can still fail after an earlier one filled. The trade is then `PARTIAL`, even for an all-or-nothing intent. An atomic split needs a router contract of its own.
-- **Single-hop pools only.** Each leg is one V2 pair or one V3 pool. There are no multi-hop paths (CAKE → WBNB → USDT), no PancakeSwap StableSwap or Infinity, no Uniswap V4 and no aggregator APIs.
+- **At most two hops, on one DEX.** Each leg is one pool, or two pools of the same DEX through WBNB or USDT (hard-coded hubs). A path can't change DEX halfway, and limit and stop-loss orders fill through single pools only: `MandateOrders` takes (router, fee) legs, and a path would need a new contract at a new address, which would orphan signed orders. The hop's fee tiers are picked hop by hop, not over every pair of tiers. There's no PancakeSwap StableSwap or Infinity, no Uniswap V4 and no aggregator API.
 - **Splits and partial fills work in tenths of the amount,** and the leg cost is a flat 3 bps per extra leg, not a gas estimate.
-- **A cold fork is slow to quote.** Anvil fetches each storage slot a quote reads from the upstream RPC, so the first quote for a pair takes seconds; `demo/chat-demo.sh` and the keeper warm the main pairs, and a synced node answers in milliseconds. V3 quotes pass a price limit of half or double the pool's price: without one, a quote through a nearly empty pool scans to the end of the tick range, which took 160 s on a cold fork and stalled mining for everyone else. A pool that can't take the whole amount within that limit is skipped, as is one that doesn't answer in 60 s. When Anvil's own read from the upstream RPC times out, it answers with an internal error rather than a revert, and the wallet asks again up to 3 times, after 1 s and then 2 s.
+- **A cold fork is slow to quote.** Anvil fetches each storage slot a quote reads from the upstream RPC, so the first quote for a pair takes seconds; `demo/chat-demo.sh` and the keeper warm the main pairs, and a synced node answers in milliseconds. Two-hop routes add up to 8 pools per DEX and hub to that first quote: on a fresh fork, 100 USDC → CAKE took 50 to 100 s, and under 100 ms once warm. The keeper's warm-up quotes now go through the hub pools too. V3 quotes pass a price limit of half or double the pool's price: without one, a quote through a nearly empty pool scans to the end of the tick range, which took 160 s on a cold fork and stalled mining for everyone else. A pool that can't take the whole amount within that limit is skipped, as is one that doesn't answer in 60 s. When Anvil's own read from the upstream RPC times out, it answers with an internal error rather than a revert, and the wallet asks again up to 3 times, after 1 s and then 2 s.
 - **Swap slippage is checked against the pool's own spot quote.** Swaps use no TWAP or oracle, so a manipulated pool shifts both sides, and on mainnet they would go through the public mempool. Order triggers use a TWAP, and fills go through `SETTLEMENT_RPC_URL`.
 - **Orders fill all or nothing,** only on pairs with an allowlisted oracle pool (there is none for WBNB/BUSD). The solver runs in-process and takes no fee.
 - **A stop-loss won't fill below its floor.** If the price gaps through the trigger and keeps falling past `minAmountOut`, the order waits, and fills only if the price comes back above the floor. A wider stop-loss slippage makes it more likely to fill.

@@ -297,6 +297,7 @@ public class Orders {
 
     /** calldata for MandateOrders.fill: the signed order, its signature, and the solver's legs (router, fee, amount). */
     static String fillCalldata(Order o, String signature, List<Leg> legs) {
+        if (legs.stream().anyMatch(l -> l.route().via() != null)) throw new IllegalArgumentException("MandateOrders fills single pools only");
         List<StaticStruct> tuples = legs.stream().map(l -> new StaticStruct(new Address(l.route().router()),
                 new Uint24(l.route().fee()), new Uint256(l.amountIn()))).toList();
         return FunctionEncoder.encode(new Function("fill", List.of(o.abi(), new DynamicBytes(Numeric.hexStringToByteArray(signature)),

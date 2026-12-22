@@ -387,7 +387,7 @@ public class WalletService {
     }
 
     private Solver solver(Token in, Token out, BigInteger amountIn) {
-        return new Solver(dexes.routes(), amountIn, (r, a) -> dexes.quote(r, in.address(), out.address(), a));
+        return new Solver(dexes.routes(in.address(), out.address(), amountIn), amountIn, (r, a) -> dexes.quote(r, in.address(), out.address(), a));
     }
 
     private String routing() {
@@ -403,7 +403,7 @@ public class WalletService {
         var routes = new LinkedHashMap<String, String>();
         var venues = new LinkedHashMap<String, String>();
         Route best = null;
-        for (Route r : dexes.routes()) {
+        for (Route r : solver.routes()) {
             BigInteger o = solver.out(r, amountIn);
             if (o == null) continue;
             routes.put(r.label(), out.format(o));

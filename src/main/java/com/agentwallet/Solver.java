@@ -15,7 +15,7 @@ import java.util.function.BiFunction;
 import java.util.stream.Stream;
 
 /**
- * Turns single-pool quotes into a fill plan. Solvers bid; the winner fills the most, then pays the most after
+ * Turns route quotes (one pool, or two pools of one DEX) into a fill plan. Solvers bid; the winner fills the most, then pays the most after
  * LEG_COST_BPS for every leg past the first. Pure: quotes come in through a function, so tests need no chain.
  */
 final class Solver {
@@ -76,7 +76,11 @@ final class Solver {
                 .forEach(e -> memo.put(e.getKey(), e.getValue()));
     }
 
-    /** Quote through one pool, asked once per amount. */
+    List<Route> routes() {
+        return routes;
+    }
+
+    /** Quote through one route, asked once per amount. */
     BigInteger out(Route r, BigInteger amount) {
         return memo.computeIfAbsent(new Key(r, amount), k -> Optional.ofNullable(quote.apply(r, amount))).orElse(null);
     }
