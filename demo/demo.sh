@@ -75,3 +75,15 @@ expect "$(jq --arg tx "$TX" '[.[] | select(.txHash==$tx)] | length >= 2' <<<"$T"
 
 step "12. Balances after"
 get /api/wallet/balances | jq
+
+step "13. Load an address into the demo wallet (fork only): it now holds that address's BNB and tokens"
+WHO=${LOAD_ADDRESS:-0xF977814e90dA44bFA03b6295A0616a897441aceC}   # a public Binance address on BSC; only its balances are read
+WALLET=$(get /api/wallet | jq -r .address)
+R=$(curl -sS -X POST "$API/api/wallet/load?address=$WHO" -H "X-Owner-Token: ${OWNER_TOKEN:-}"); jq <<<"$R"
+same() { expect "$([[ "$1" == "$2" ]] && echo true || echo false)" . true "$3 ($1)"; }   # big integers compared as text, not by jq
+bal() { cast call "$1" 'balanceOf(address)(uint256)' "$2" --rpc-url "$RPC" | cut -d' ' -f1; }
+for t in $WBNB 0x55d398326f99059fF775485246999027B3197955 0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d \
+         0xe9e7CEA3DedcA5984780Bafc599bD69ADd087D56 0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82; do   # WBNB USDT USDC BUSD CAKE
+  same "$(bal "$t" "$WALLET")" "$(bal "$t" "$WHO")" "wallet holds what $WHO holds of $t"
+done
+same "$(cast balance "$WALLET" --rpc-url "$RPC")" "$(cast balance "$WHO" --rpc-url "$RPC")" "wallet holds its BNB"

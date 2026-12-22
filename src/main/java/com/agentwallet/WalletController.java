@@ -46,11 +46,12 @@ public class WalletController {
     private final WalletProperties props;
     private final PolicyEngine policy;
     private final Orders orders;
+    private final Mirror mirror;
     private final ObjectMapper json;
     private final byte[] ownerToken;
 
     public WalletController(WalletService wallet, SignatureGuard guard, Store store, Chain chain, WalletProperties props,
-                            PolicyEngine policy, Orders orders, ObjectMapper json, @Value("${wallet.owner-token:}") String ownerToken) {
+                            PolicyEngine policy, Orders orders, Mirror mirror, ObjectMapper json, @Value("${wallet.owner-token:}") String ownerToken) {
         this.wallet = wallet;
         this.guard = guard;
         this.store = store;
@@ -58,6 +59,7 @@ public class WalletController {
         this.props = props;
         this.policy = policy;
         this.orders = orders;
+        this.mirror = mirror;
         this.json = json;
         this.ownerToken = ownerToken.getBytes(StandardCharsets.UTF_8);
     }
@@ -75,6 +77,17 @@ public class WalletController {
     public ResponseEntity<?> updatePolicy(@RequestBody Policy p, @RequestHeader(value = "X-Owner-Token", required = false) String token) {
         if (!owner(token)) return notOwner("change the policy");
         return ResponseEntity.ok(policy.update(p));
+    }
+
+    /**
+     * Fork only: sets the demo wallet's BNB and listed tokens to this address's balances, so its owner can try the
+     * wallet on their own portfolio. Reads the address and never asks for its key or a signature. Not an agent tool.
+     * Needs X-Owner-Token when OWNER_TOKEN is set, since every visitor shares the demo wallet. The keeper's re-fork undoes it.
+     */
+    @PostMapping("/wallet/load")
+    public ResponseEntity<?> load(@RequestParam String address, @RequestHeader(value = "X-Owner-Token", required = false) String token) {
+        if (!owner(token)) return notOwner("load an address into the demo wallet");
+        return ResponseEntity.ok(mirror.load(address));
     }
 
     /** Drafts a limit or stop-loss order and returns its summary. Nothing is signed. */
