@@ -105,14 +105,16 @@
   .prow input, .prow select { font:12px var(--mono); color:var(--ink); background:var(--bg); border:1px solid var(--line-2); border-radius:8px; padding:6px 9px; }
   .prow input { width:104px; text-align:right; }
   .prow select { width:172px; cursor:pointer; }
-  .prow input:focus, .prow select:focus { outline:none; border-color:var(--acc); box-shadow:0 0 0 3px var(--acc-soft); }
-  #policyForm button { width:100%; margin-top:16px; display:flex; align-items:center; justify-content:space-between; border:0; cursor:pointer;
+  #loadForm input { display:block; width:100%; box-sizing:border-box; margin-top:12px; font:12px var(--mono); color:var(--ink); background:var(--bg);
+                    border:1px solid var(--line-2); border-radius:8px; padding:8px 10px; }
+  .prow input:focus, .prow select:focus, #loadForm input:focus { outline:none; border-color:var(--acc); box-shadow:0 0 0 3px var(--acc-soft); }
+  :is(#policyForm, #loadForm) button { width:100%; margin-top:16px; display:flex; align-items:center; justify-content:space-between; border:0; cursor:pointer;
                        background:var(--ink); color:#f4f6f2; font:500 14.5px var(--font-sans); padding:14px 16px; border-radius:12px; transition:background .16s; }
-  #policyForm button:hover { background:#242719; }
-  #policyForm button .k { font:11px var(--mono); opacity:.75; }
-  [data-theme="dark"] #policyForm button { color:#0c0f0d; } [data-theme="dark"] #policyForm button:hover { background:#fff; }
-  #policyMsg { display:block; font:12px var(--mono); margin-top:8px; }
-  #policyMsg:empty { display:none; }
+  :is(#policyForm, #loadForm) button:hover { background:#242719; }
+  :is(#policyForm, #loadForm) button .k { font:11px var(--mono); opacity:.75; }
+  [data-theme="dark"] :is(#policyForm, #loadForm) button { color:#0c0f0d; } [data-theme="dark"] :is(#policyForm, #loadForm) button:hover { background:#fff; }
+  #policyMsg, #loadMsg { display:block; font:12px var(--mono); margin-top:8px; }
+  #policyMsg:empty, #loadMsg:empty { display:none; }
   .note { color:var(--mut); font-size:12.5px; margin:10px 0 0; }
   #recent div { font-size:13px; padding:9px 0; border-bottom:1px solid var(--line); }
   #recent div:last-child { border-bottom:0; }
@@ -377,6 +379,11 @@
       <div id="address" class="addr">loading…</div>
       <h2>Balances</h2>
       <table id="balances"></table>
+      <form id="loadForm">
+        <input id="loadAddr" aria-label="BSC address to load" placeholder="0x… any BSC address" pattern="0x[0-9a-fA-F]{40}" required spellcheck="false" autocomplete="off">
+        <button type="submit">Load its balances <span class="k">owner only</span></button><span id="loadMsg"></span>
+      </form>
+      <p class="note">Copies that address's BNB and tokens into this fork wallet, so you can trade your own portfolio with nothing at risk. Only the address is read: never connect or sign with a real wallet here. The wallet keeps at least 0.01 BNB for gas, and the next re-fork undoes the load.</p>
       <h2>Policy</h2>
       <form id="policyForm">
         <div class="prow"><label for="routing">Routing</label><select id="routing"><option value="best">Best single pool</option><option value="split">Split across DEXes</option><option value="competition">Solver competition</option></select></div>
@@ -1164,6 +1171,22 @@ $("policyForm").onsubmit = async e => {
   $("policyMsg").textContent = r.ok ? "Saved. The next swap uses it." : (out.error || "Could not save");
   $("policyMsg").style.color = r.ok ? "var(--ok)" : "var(--bad)";
   if (r.ok) loadPolicy();
+};
+
+// Fork only: the wallet takes on a real address's balances. The address is read, never asked to sign.
+$("loadForm").onsubmit = async e => {
+  e.preventDefault();
+  const msg = $("loadMsg");
+  msg.textContent = "Loading…"; msg.style.color = "var(--mut)";
+  try {
+    const b = await ownerPost("/api/wallet/load?address=" + encodeURIComponent($("loadAddr").value.trim()), "load an address into the demo wallet");
+    const missed = Object.keys(b).filter(k => String(b[k]).startsWith("not loaded"));
+    msg.textContent = missed.length ? `Loaded, except ${missed.join(", ")}: its balances are stored in a way this can't copy.` : "Loaded. The wallet now holds what that address holds.";
+    msg.style.color = missed.length ? "var(--bad)" : "var(--ok)";
+    refreshWallet();
+  } catch (err) {
+    msg.textContent = err.message; msg.style.color = "var(--bad)";
+  }
 };
 
 document.addEventListener("click", e => {
