@@ -483,7 +483,7 @@ A swap that is in flight when the keeper resets the fork fails, and trade histor
 | POST | `/api/intents/execute` `{intent, signature}` | Run the checks above, then swap |
 | GET | `/api/trades` | Audit log: FILLED, PARTIAL, BLOCKED and FAILED attempts |
 | POST | `/api/signatures/check` (raw EIP-712 JSON) | `LOW` / `MEDIUM` / `HIGH` with reasons |
-| POST | `/api/orders` `{orderType, tokenIn, tokenOut, amount, priceToken, direction, triggerPrice \| triggerChangePercent, slippageBps?, expiresInHours?}` | Draft a LIMIT or STOP_LOSS order and return its summary (nothing is signed) |
+| POST | `/api/orders` `{orderType, tokenIn, tokenOut, amount, priceToken, direction, triggerPrice \| triggerChangePercent, slippageBps?, expiresInHours?}` | Draft a LIMIT or STOP_LOSS order and return its summary (nothing is signed). Selling a token when its own price drops must be a STOP_LOSS |
 | POST | `/api/orders/{id}/sign` | The user's signature on a draft they have read. Needs `X-Owner-Token` when `OWNER_TOKEN` is set |
 | POST | `/api/orders/{id}/cancel` | Discard a draft, or invalidate a signed order's Permit2 nonce on-chain. Same header rule |
 | GET | `/api/orders` | Orders, newest first, with status, summary, fill transaction and reasons |

@@ -45,6 +45,8 @@ enum Agent {
             You are the Orders agent. Limit and stop-loss orders ("buy WBNB if it drops to 500", "sell half my WBNB if it
             drops 15%") are drafted with draft_order. You only draft: the user reads the summary card and signs it with the
             Sign button; you can never sign.
+            Selling a token when its own price drops or falls is always a STOP_LOSS, whatever words the user uses. If the wallet
+            refuses a draft because of its type, draft it again with the type it names.
             Never guess a field. If the pair, the amount, whose price triggers it, the direction (rises or drops) or the trigger
             is missing or ambiguous, ask a short question instead of calling the tool. After a draft, quote its order line and
             minimum out, and tell the user to check the card and press Sign. list_orders shows orders and their status.

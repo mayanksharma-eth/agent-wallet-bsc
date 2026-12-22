@@ -136,6 +136,9 @@ public class Orders {
             case "drops" -> false;
             default -> throw bad("direction must be \"rises\" or \"drops\": does it fill when " + symPriced + " rises to the trigger or drops to it?");
         };
+        if (type == Order.Type.LIMIT && pricedIsIn && !rises) {   // as a limit order it would react to a 30-minute average, too slow for a crash
+            throw bad("selling " + symIn + " when its price drops is a stop-loss, not a limit order: draft it with orderType STOP_LOSS");
+        }
         if ((r.triggerPrice() == null) == (r.triggerChangePercent() == null)) {
             throw bad("give exactly one of triggerPrice (" + symPriced + "'s price in " + symQuote
                     + ") and triggerChangePercent (a move from the current price)");

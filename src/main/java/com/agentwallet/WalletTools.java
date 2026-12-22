@@ -93,7 +93,8 @@ public class WalletTools {
             + "or the trigger is missing or unclear, ask the user instead of calling this. The wallet refuses a draft with a reason "
             + "if a field is invalid, the trigger is already met, or the pair has no allowlisted oracle pool.")
     public Map<String, Object> draftOrder(
-            @ToolParam(description = "LIMIT or STOP_LOSS") String orderType,
+            @ToolParam(description = "STOP_LOSS to sell a token when its own price drops (\"sell half my WBNB if it drops 10%\"), even if the "
+                    + "user doesn't say stop-loss. LIMIT to buy a token when it drops, or to sell it when it rises") String orderType,
             @ToolParam(description = "token to sell: WBNB, USDT, USDC, BUSD, CAKE") String tokenIn,
             @ToolParam(description = "token to buy: WBNB, USDT, USDC, BUSD, CAKE") String tokenOut,
             @ToolParam(description = "amount of tokenIn in token units, e.g. \"0.5\", or a share of the balance, e.g. \"50%\"") String amount,

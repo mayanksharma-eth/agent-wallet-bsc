@@ -30,7 +30,7 @@ Tests: `IntentSignerTest` (each field tampered), `PolicyEngineTest` (replay), `t
 
 `cancel_order` only discards unsigned drafts. **Exception:** `swap` and `wrap_bnb`, see F1.
 
-**W7. The wallet validates and never guesses.** `Orders.draft` refuses an order with a missing or unclear pair, amount, price token, direction or trigger. It also refuses one whose trigger is already met, or whose pair has no allowlisted oracle pool. The system prompt tells the agent to ask instead of filling fields in, but the refusal comes from the server, not from the prompt.
+**W7. The wallet validates and never guesses.** `Orders.draft` refuses an order with a missing or unclear pair, amount, price token, direction or trigger. It also refuses one whose trigger is already met, or whose pair has no allowlisted oracle pool, and a `LIMIT` order that sells a token when its own price drops: that is a stop-loss, and needs the stop-loss's shorter average and wider slippage. The system prompt tells the agent to ask instead of filling fields in, but the refusal comes from the server, not from the prompt.
 
 **W8. Each chat agent has only its own tools, and pasted data never reaches one that can act.** The coordinator has no wallet tools and only hands messages on. The Trader has `get_balances`, `quote_swap`, `swap`, `wrap_bnb` and `get_trades`; Orders has `get_balances`, `draft_order`, `list_orders` and `cancel_order`; Risk has `check_signature`. The lists are in `Agent`, and `ChatController.runTool` refuses any other call, whatever the model asks for.
 - A message with pasted JSON goes to Risk without asking a model, and Risk always works alone.

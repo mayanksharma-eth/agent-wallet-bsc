@@ -7,8 +7,10 @@ import static com.agentwallet.TestProps.ONE;
 import static com.agentwallet.TestProps.USDT;
 import static com.agentwallet.TestProps.WBNB;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.agentwallet.Dexes.Route;
+import com.agentwallet.Orders.OrderRequest;
 import com.agentwallet.Solver.Leg;
 import com.agentwallet.WalletProperties.Dex;
 import com.agentwallet.WalletProperties.Token;
@@ -30,6 +32,19 @@ class OrdersTest {
         assertThat(Orders.direction(true, false)).isEqualTo(BELOW);   // sell WBNB if WBNB drops to 400: a stop-loss
         assertThat(Orders.direction(false, false)).isEqualTo(ABOVE);  // buy WBNB with USDT if WBNB drops to 500
         assertThat(Orders.direction(false, true)).isEqualTo(BELOW);   // buy WBNB with USDT if WBNB rises to 600
+    }
+
+    @Test
+    void sellingOnADropIsRefusedAsALimitOrder() throws Exception {
+        var orders = new Orders(TestProps.props(), null, null, null, null);   // no chain: the refusal comes before any read
+        assertThatThrownBy(() -> orders.draft(new OrderRequest("LIMIT", "WBNB", "USDT", "1", "WBNB", "drops", null, "10", null, null)))
+                .hasMessageContaining("selling WBNB when its price drops is a stop-loss").hasMessageContaining("STOP_LOSS");
+        // the same words as a stop-loss, and the limit orders people do mean, get past it (and fail on the missing trigger)
+        for (var ok : List.of(List.of("STOP_LOSS", "WBNB", "USDT", "drops"), List.of("LIMIT", "WBNB", "USDT", "rises"),
+                List.of("LIMIT", "USDT", "WBNB", "drops"))) {
+            assertThatThrownBy(() -> orders.draft(new OrderRequest(ok.get(0), ok.get(1), ok.get(2), "1", "WBNB", ok.get(3), null, null, null, null)))
+                    .hasMessageContaining("give exactly one of triggerPrice");
+        }
     }
 
     @Test
