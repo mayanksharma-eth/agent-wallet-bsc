@@ -26,6 +26,8 @@ while :; do
     && echo "demo wallet funded: +10 WBNB"
   until curl -sf -o /dev/null "$APP/api/wallet"; do sleep 3; done
   for out in USDT USDC CAKE; do curl -s -o /dev/null --max-time 180 "$APP/api/quote?tokenIn=WBNB&tokenOut=$out&amount=1"; done
+  # USDC -> CAKE pays most through a hub, so this warms the two-hop pools too (78 s cold on the live fork, under 1 s warm)
+  curl -s -o /dev/null --max-time 180 "$APP/api/quote?tokenIn=USDC&tokenOut=CAKE&amount=100"
   # every oracle pool's TWAP, read as an order draft reads it, so the first limit or stop-loss doesn't hit a cold fork
   curl -s -o /dev/null --max-time 300 "$APP/api/orders/oracles"
   echo "pools and oracles warmed; next reset in $RESET_MINUTES minutes"
