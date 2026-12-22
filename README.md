@@ -59,6 +59,7 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
 | [`OrderSolver`](src/main/java/com/agentwallet/OrderSolver.java) | Watches open orders, lets the solvers bid, sends `fill` through the settlement RPC |
 | [`MandateOrders.sol`](contracts/src/MandateOrders.sol) | The settlement contract: Permit2 witness transfer, TWAP trigger, allowlisted oracle pools and routers, balance-delta minimum |
 | [`Progress`](src/main/java/com/agentwallet/Progress.java) | Reports each wallet stage to a chat turn as it happens; does nothing for REST and MCP |
+| [`Mirror`](src/main/java/com/agentwallet/Mirror.java) | Loads any address's balances into the demo wallet, on the fork only (owner only) |
 
 ## How the wallet guard works
 
@@ -204,6 +205,8 @@ This is real output of `./demo/demo.sh` against an Anvil fork of BSC mainnet on 
 | 9. Change amountIn after signing | **BLOCKED**: `signature does not match this intent: recovered 0x67b5…4593, expected 0xf39F…2266` |
 | 10. Permit2 drainer payload | **HIGH**: unlimited amount, spender not one of the wallet's DEX routers, never expires |
 | 11. `/api/wallet/transfers` | Both legs of the swap indexed after 3 s |
+
+Step 13, added on 2026-12-22, loads the public Binance address `0xF977…aceC` into the wallet (see **Load an address** under [Chat demo](#chat-demo)) and checks each token and the BNB against that address with `cast`. That day the wallet then held its 200,000,317.34 USDT, 60,000,000 CAKE, 55,746.18 BUSD and 9,003,365.83 BNB. After loading another Binance address, a 1 USDT → WBNB swap from its balance was FILLED.
 
 On-chain, the wallet sent exactly two transactions for the swap. `realizedOut` comes from the swap receipt's `Transfer` logs:
 
@@ -436,6 +439,8 @@ Chats are saved in the wallet's H2 database for a week, under a random id the br
 
 The Policy panel on the page edits the live policy: the routing mode, the max slippage and each token's per-trade cap, including the most BNB one wrap may take. A change applies to the next swap and lasts until the app restarts; `wallet.policy` in `application.yml` sets the starting values. The agent cannot change it: it has no tool for that, and the endpoint is only on the REST side. With `OWNER_TOKEN` set, as on the public demo server, the panel also asks for the owner password.
 
+**Load an address.** To try the wallet on a real portfolio with nothing at risk, paste any BSC address under the balances and press **Load its balances**. The demo wallet's BNB and each listed token are set to that address's balances on the fork. The agents, the policy and your signature then work on them like any other balance. Only the address is read: the page never connects to a real wallet or asks one to sign, since signing with a real wallet on a demo site is the habit drainers rely on. [`Mirror`](src/main/java/com/agentwallet/Mirror.java) sets the BNB with `anvil_setBalance`, keeping at least 0.01 BNB for gas. It sets each token with `anvil_setStorageAt` at the token's Solidity balance mapping, which it finds by writing slots 0 to 19 and reading `balanceOf` back, restoring each wrong slot at once. `anvil_dealERC20` would find any layout, but the Anvil in Foundry 1.0 nightly doesn't have it. All five listed tokens are found; a token stored any other way, such as a Vyper or ERC-7201 token, comes back as `not loaded` instead of failing silently. These methods exist only on Anvil, so on a real chain the endpoint fails. Loading is owner-only because every visitor shares the demo wallet, and the keeper's next re-fork undoes it.
+
 1. Get a free API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and put it in a `.env` file in the project folder (gitignored):
 
    ```bash
@@ -478,7 +483,7 @@ The page has a button for each. To see a large split, raise the WBNB cap in the 
 
 Two settings exist for strangers:
 
-- **Owner password.** With `OWNER_TOKEN` set, changing the policy, signing a swap and signing or cancelling an order need it in the `X-Owner-Token` header. The page asks for it once per tab. Visitors can have the agent quote and draft swaps and orders, but only you can change the caps or sign a swap or an order.
+- **Owner password.** With `OWNER_TOKEN` set, changing the policy, signing a swap, signing or cancelling an order and loading an address need it in the `X-Owner-Token` header. The page asks for it once per tab. Visitors can have the agent quote and draft swaps and orders, but only you can change the caps, sign a swap or an order, or load an address.
 - **Chat limit.** Each visitor gets `CHAT_PER_MINUTE` messages a minute (default 4) to protect your Gemini free-tier quota. The visitor's address comes from Caddy's `X-Forwarded-For`, which Caddy sets itself, so a client can't fake it.
 
 To deploy:
@@ -495,6 +500,7 @@ A swap that is in flight when the keeper resets the fork fails, and trade histor
 |---|---|---|
 | GET | `/api/wallet` | Address, chain id, policy, DEXes |
 | PUT | `/api/wallet/policy` `{maxSlippageBps, perTradeCap, routing}` | Replace the live policy until restart (owner's control, not an agent tool). Needs the `X-Owner-Token` header when `OWNER_TOKEN` is set |
+| POST | `/api/wallet/load?address=0x…` | Fork only: set the demo wallet's BNB (at least 0.01) and listed tokens to that address's balances, and return them. Reads the address, never asks for its key or a signature. Owner's control, not an agent tool; needs `X-Owner-Token` when `OWNER_TOKEN` is set |
 | GET | `/api/wallet/balances` | BNB and allowlisted token balances |
 | GET | `/api/wallet/transfers` | Indexed ERC-20 transfers to and from the wallet |
 | GET | `/api/quote?tokenIn=WBNB&tokenOut=USDT&amount=1` | Every pool's quote, plus the plan the routing mode picks |
@@ -621,8 +627,8 @@ cd contracts && forge test --fork-url http://127.0.0.1:8545 -j 1
 - **SignatureGuard knows only the Permit / Permit2 family and its own intents.** Any other typed data is MEDIUM ("unrecognised"). It does not decode `personal_sign`, Seaport orders or `setApprovalForAll` transactions.
 - **The transfer indexer's cursor is in memory and starts at the chain head on boot.** Transfers made while the service is down are not backfilled, and native BNB transfers are not indexed.
 - **One wallet, and sends are serialised by a single lock.**
-- **No authentication on REST, MCP or chat.** Only policy changes and signing swaps and orders can be locked, with `OWNER_TOKEN`. The server binds to `127.0.0.1`. `demo/chat-demo.sh` and the public demo server deliberately open it to the internet: fork only, test funds, and anyone with the link can have the agent draft swaps and orders on the demo wallet and use your free-tier model quota, within the per-visitor chat limit.
-- **The chat demo shares one wallet.** Everyone with the link sees the same balances and trades, and can edit the live policy unless `OWNER_TOKEN` is set. Chats go to Google under the Gemini free-tier terms, and its rate limits apply, counted per model. In December 2026 `gemini-3.5-flash-lite` allowed 15 calls a minute and `gemini-3-flash-preview` only 20 a day. A message takes about 3 calls (one to pick the agent, two for the agent), or 2 when it is one plain request. When one model runs out, the next in `chat.models` takes over; when all have, visitors are asked to try again in a minute.
+- **No authentication on REST, MCP or chat.** Only policy changes, signing swaps and orders, and loading an address can be locked, with `OWNER_TOKEN`. The server binds to `127.0.0.1`. `demo/chat-demo.sh` and the public demo server deliberately open it to the internet: fork only, test funds, and anyone with the link can have the agent draft swaps and orders on the demo wallet and use your free-tier model quota, within the per-visitor chat limit.
+- **The chat demo shares one wallet.** Everyone with the link sees the same balances and trades, and can edit the live policy unless `OWNER_TOKEN` is set. Loading an address replaces the balances for everyone until the next re-fork, and the load doesn't appear under transfers, since it writes balances rather than moving tokens. Chats go to Google under the Gemini free-tier terms, and its rate limits apply, counted per model. In December 2026 `gemini-3.5-flash-lite` allowed 15 calls a minute and `gemini-3-flash-preview` only 20 a day. A message takes about 3 calls (one to pick the agent, two for the agent), or 2 when it is one plain request. When one model runs out, the next in `chat.models` takes over; when all have, visitors are asked to try again in a minute.
 
 ## License
 
