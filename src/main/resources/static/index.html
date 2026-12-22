@@ -368,7 +368,7 @@
   <section class="head">
     <span class="kicker">Agent wallet · test funds only</span>
     <h2 class="sec-title">Ask the agent. Watch the wallet <em>enforce</em> it.</h2>
-    <p class="sec-lede">An AI agent with a guarded wallet: every swap is an EIP-712 intent the wallet verifies, checks against your policy and simulates before sending, on a fork of BNB Smart Chain. Limit and stop-loss orders are drafted by the agent and signed only by you.</p>
+    <p class="sec-lede">An AI agent with a guarded wallet: the agent drafts every swap and order, and only you sign them. A signed swap is an EIP-712 intent the wallet verifies, checks against your policy and simulates before sending, on a fork of BNB Smart Chain.</p>
   </section>
   <main class="sim">
     <aside>
@@ -448,7 +448,7 @@ const ICON = {
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
 };
 // The coordinator hands each message to specialists; each has only the wallet tools of its job (Agent.java).
-const AGENTS = { COORDINATOR: ["Coordinator", "no wallet tools"], TRADER: ["Trader", "balances · quote · swap · wrap"],
+const AGENTS = { COORDINATOR: ["Coordinator", "no wallet tools"], TRADER: ["Trader", "balances · quote · draft swaps"],
                  ORDERS: ["Orders", "balances · draft · list · cancel"], RISK: ["Risk", "signature check only"] };
 const agentName = keys => String(keys || "").split(",").map(k => (AGENTS[k] || ["Agent"])[0]).join(" + ");
 const NODES = [["coord", "Coordinator", "picks the agent"], ["agent", "Agent", "Trader · Orders · Risk"], ["wallet", "Wallet", "EIP-712 signer"], ["guard", "Guard", "signature · policy · nonce"],
@@ -458,7 +458,8 @@ const ORDER = NODES.map(n => n[0]);
 const STEPS = {
   quote:     ["Quote every pool",             ["wallet", "dex", "anvil"], "dex"],
   solve:     ["Solvers bid for the fill",     ["wallet", "dex"], "dex"],
-  sign:      ["Sign the intent (EIP-712)",    ["wallet"], "wallet"],
+  draft:     ["Draft the intent (unsigned)",  ["wallet"], "wallet"],
+  sign:      ["You sign the intent (EIP-712)", ["wallet"], "wallet"],
   signature: ["Verify the signature",         ["guard"], "guard"],
   policy:    ["Policy check",                 ["guard", "dex", "anvil"], "guard"],
   nonce:     ["Burn the nonce",               ["guard"], "guard"],
@@ -615,6 +616,7 @@ function Stage(host) {
   }
 
   return async function on(ev) {
+    if (ev.type === "signed") { reset(ev.args); return; }   // the user's click starts a run of its own: the signed swap
     if (ev.type.startsWith("tool") && ev.name !== "swap" && ev.name !== "quote_swap") return;   // the timeline shows the others
     if (ev.type === "think") {
       if (ev.state === "run" && !settled) { focus("agent"); say("The Trader is thinking…"); }
@@ -633,7 +635,7 @@ function Stage(host) {
       const r = ev.result || {};
       settled = true;
       focus();
-      if (r.status) host.querySelector(".verdict").innerHTML = `<span class="badge ${r.status}">${r.status}</span>`;
+      if (r.status || r.draft) host.querySelector(".verdict").innerHTML = `<span class="badge ${r.status || "DRAFT"}">${r.status || "DRAFT"}</span>`;
       const legs = r.txHash ? r.txHash.split(",").length : 0;
       if (r.status === "FILLED") { say(`<b>${esc(r.amountIn)} ${esc(r.tokenIn)}</b> left your wallet and <b>${num(r.realizedOut)} ${esc(r.tokenOut)}</b> arrived${legs > 1 ? ` over ${legs} legs` : ""}`, "good"); ripple(...AT.wallet); }
       else if (r.status === "PARTIAL") { say(`Part filled: <b>${num(r.realizedOut)} ${esc(r.tokenOut)}</b> arrived; the rest of the ${esc(r.tokenIn)} stayed in your wallet`, "good"); ripple(...AT.wallet); }
@@ -695,11 +697,18 @@ function Stage(host) {
         parts.router.classList.add("bad");
         say(esc(ev.detail), "bad");
         return;
+      case "draft:ok":
+        focus("wallet");
+        sub(parts.wallet, "draft · unsigned");
+        say(`The wallet drafts an EIP-712 intent: at least <b>${esc(amount(d.minOut))}</b> back${d.partial ? ", or only the parts that pay that price" : ", or nothing"}. ` +
+            "It isn't signed: <b>nothing moves until you press Sign swap</b>", "good");
+        await pause(650);
+        return;
       case "sign:ok":
         focus("wallet");
         parts.wallet.classList.add("pop");
-        sub(parts.wallet, "intent signed ✓");
-        say(`The wallet signs an EIP-712 intent: at least <b>${esc(amount(d.minOut))}</b> back${d.partial ? ", or only the parts that pay that price" : ", or nothing"}`);
+        sub(parts.wallet, "signed by you ✓");
+        say(`You signed the EIP-712 intent: at least <b>${esc(amount(d.minOut))}</b> back${d.partial ? ", or only the parts that pay that price" : ", or nothing"}`);
         await pause(650);
         return;
       case "signature:ok": case "policy:run":
@@ -741,6 +750,7 @@ function Stage(host) {
       }
       case "simulate:run": {
         const v = venueOf(d.route);
+        if (!plan) { v.el.classList.add("used"); sub(v.el, tier(v, d.route)); }   // a signed run has no quote step to show its plan
         focus("router");
         say(`Dry run${d.legs > 1 ? ` ${d.leg}/${d.legs}` : ""}: <b>${esc(d.fn)}</b> on ${esc(d.route)}, simulated first: a ghost coin, no funds move`);
         await fly(v.full, { ...coinIn("ghost", d.amount), dur: d.legs > 2 ? 800 : 1200 });
@@ -852,11 +862,11 @@ function Run() {
         win.legs.map(l => chip(l.route, l.amount)).join("") + (d.partial ? chip("fills", `${num(win.in)} ${d.tokenIn} at the limit`) : "");
       requestAnimationFrame(() => requestAnimationFrame(() => x.querySelectorAll(".track i").forEach(i => i.style.width = i.dataset.w + "%")));
       caption("dex", win.legs.length > 1 ? `${win.legs.length}-leg split` : win.route);
-    } else if (step === "sign") {
+    } else if (step === "sign" || step === "draft") {
       x.innerHTML = chip("nonce", short(d.nonce)) + chip("min out", amount(d.minOut)) + chip(String(d.slippage).startsWith("limit") ? "limit" : "slippage", String(d.slippage).replace("limit ", "")) +
                     (d.partial ? chip("partial fill", "allowed") : "") +
                     chip("expires", new Date(d.deadline * 1000).toLocaleTimeString()) + chip("domain", d.domain);
-      caption("wallet", "intent signed");
+      caption("wallet", step === "sign" ? "signed by you" : "draft · unsigned");
     } else if (step === "signature" && d.signer) {
       x.innerHTML = chip("signer", short(d.signer));
     } else if (step === "policy" && d.cap) {
@@ -891,6 +901,10 @@ function Run() {
       if (r.txHash) li.querySelector(".extra").innerHTML = r.txHash.split(",").map(txChips).join("");
       return;
     }
+    if ((name === "swap" || name === "wrap_bnb") && r && r.draft) {
+      drafts[r.draft.id] = r.draft;
+      return finish(row(null, "res order", swapHead(r.draft), swapCard(r.draft)), "ok");
+    }
     if ((name === "draft_order" || name === "cancel_order") && r && r.order) {
       const li = row(null, "res order", orderHead(r.order), orderCard(r.order, r.next));
       return finish(li, "ok");
@@ -908,6 +922,7 @@ function Run() {
     if (name === "get_trades" && Array.isArray(r)) return `${r.length} trade${r.length === 1 ? "" : "s"} read from the audit log`;
     if (name === "list_orders" && Array.isArray(r)) return r.length ? r.map(o => `#${o.id} ${esc(o.status)}`).join(" · ") : "no orders yet";
     if (name === "draft_order" && r.order) return "Drafted. Nothing is signed until you press Sign order.";
+    if (r.draft) return "Drafted. Nothing is signed until you press Sign swap.";
     return "";
   }
   function end(state) {
@@ -925,7 +940,7 @@ function Run() {
     end,
     ended: () => ended,
     handle(ev) {
-      if (!stage && ev.type === "tool" && (ev.name === "swap" || ev.name === "quote_swap")) {
+      if (!stage && (ev.type === "tool" || ev.type === "signed") && (ev.name === "swap" || ev.name === "quote_swap")) {
         const host = document.createElement("div");
         host.className = "stage";
         const flow = el.querySelector(".flow");   // kept, hidden: the timeline still updates its nodes
@@ -984,7 +999,7 @@ function Run() {
         details(li, ev.step, ev.data, ev.state);
       } else if (ev.type === "tool_done") {
         const failed = ev.result && ev.result.error;
-        finish(open.tool, failed ? "fail" : "ok", summary(ev.name, ev.result) || null, at);
+        if (open.tool) finish(open.tool, failed ? "fail" : "ok", summary(ev.name, ev.result) || null, at);
         result(ev.name, ev.result);
       } else if (ev.type === "done") {
         if (lastThink) lastThink.querySelector(".lbl").textContent = who + " wrote the reply";
@@ -1018,7 +1033,59 @@ function orderCard(o, note) {
     (o.txHash ? `<div class="extra">${txChips(o.txHash)}</div>` : "") + orderButton(o);
 }
 
-// Signing and cancelling are the user's clicks, never the agent's: the agent has no tool for either.
+// A swap or wrap the agent drafted: what will be signed, and the button that signs it.
+const SWAP_ROWS = [["minOut", "Min out"], ["quotedOut", "Quoted"], ["route", "Route"], ["slippage", "Slippage"], ["id", "Nonce"]];
+const swapHead = d => `<span class="badge DRAFT">DRAFT</span>${d.tokenIn === "BNB" ? "Wrap" : "Swap"} · ${esc(d.amountIn)} ${esc(d.tokenIn)} → ${esc(d.tokenOut)}`;
+const swapCard = d => `<dl>${SWAP_ROWS.map(([k, label]) => `<dt>${label}</dt><dd>${esc(d[k])}</dd>`).join("")}` +
+  `<dt>Expires</dt><dd>${new Date(d.deadline * 1000).toLocaleTimeString()}${d.partial ? " · partial fill OK" : ""}</dd></dl>` +
+  `<div>Not signed: nothing moves until you press Sign swap.</div>` +
+  `<button type="button" class="act" data-swap="${esc(d.id)}">Sign swap</button><span class="act-msg"></span>`;
+const drafts = {};   // id -> draft, for the signed run's first frame
+
+// A POST only the owner may make when OWNER_TOKEN is set: asks for the password once per tab.
+async function ownerPost(url, what) {
+  const post = () => fetch(url, { method: "POST", headers: { "X-Owner-Token": sessionStorage.getItem("owner-token") || "" } });
+  let r = await post();
+  if (r.status === 401) {
+    const pw = prompt(`Owner password: on the public demo only the wallet owner can ${what}.`);
+    if (pw) { sessionStorage.setItem("owner-token", pw); r = await post(); }
+  }
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(out.error || r.statusText);
+  return out;
+}
+
+// Signing a swap is the user's click, never the agent's. The signed intent then runs, drawn live like a chat turn.
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-swap]");
+  if (!b) return;
+  const msg = b.nextElementSibling, d = drafts[b.dataset.swap];
+  if ($("send").disabled) { msg.textContent = "wait for the run above to finish"; return; }   // one run is drawn at a time
+  b.disabled = true;
+  msg.textContent = "";
+  try {
+    const signed = await ownerPost(`/api/intents/${b.dataset.swap}/sign`, "sign a swap");
+    b.textContent = "Signed";
+    $("send").disabled = true;
+    const r = await fetch("/api/intents/execute?live", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                         body: JSON.stringify({ intent: signed.intent, signature: signed.signature }) });
+    if (!r.ok) { const body = await r.json().catch(() => ({})); throw new Error(body.error || r.statusText); }
+    const run = Run(), name = signed.intent.tokenIn.toLowerCase() === "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" ? "wrap_bnb" : "swap";
+    await run.handle({ type: "signed", name, args: d ? { tokenIn: d.tokenIn, tokenOut: d.tokenOut, amount: d.amountIn } : {} });
+    await run.handle({ type: "step", step: "sign", state: "ok", detail: "Signed with the wallet's key on your click. No agent tool can do this.",
+                       data: d ? { nonce: d.id, minOut: d.minOut, slippage: d.slippage, partial: d.partial, deadline: d.deadline, domain: d.domain } : {} });
+    await play(run, r);
+    if (!run.ended()) run.end("ok");
+  } catch (err) {
+    msg.textContent = err.message;
+    if (b.textContent !== "Signed") b.disabled = false;
+  } finally {
+    $("send").disabled = false;
+    refreshWallet();
+  }
+});
+
+// Signing and cancelling an order are the user's clicks, never the agent's: the agent has no tool for either.
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-order]");
   if (!b) return;
@@ -1026,15 +1093,7 @@ document.addEventListener("click", async e => {
   b.disabled = true;
   msg.textContent = "";
   try {
-    const post = () => fetch(`/api/orders/${b.dataset.order}/${b.dataset.do}`, { method: "POST",
-      headers: { "X-Owner-Token": sessionStorage.getItem("owner-token") || "" } });
-    let r = await post();
-    if (r.status === 401) {
-      const pw = prompt("Owner password: on the public demo only the wallet owner can sign or cancel orders.");
-      if (pw) { sessionStorage.setItem("owner-token", pw); r = await post(); }
-    }
-    const out = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(out.error || r.statusText);
+    const out = await ownerPost(`/api/orders/${b.dataset.order}/${b.dataset.do}`, "sign or cancel orders");
     if (card) {
       card.querySelector(".lbl").innerHTML = orderHead(out);
       card.querySelector(".det").innerHTML = orderCard(out, b.dataset.do === "sign"
@@ -1113,6 +1172,26 @@ document.addEventListener("click", e => {
   navigator.clipboard.writeText(b.dataset.copy).then(() => { b.classList.add("copied"); setTimeout(() => b.classList.remove("copied"), 1200); });
 });
 
+// Draws a stream of server events into a run, as they come.
+async function play(run, r) {
+  const reader = r.body.getReader(), decoder = new TextDecoder();
+  let buf = "", playback = Promise.resolve();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    for (let i; (i = buf.indexOf("\n\n")) >= 0; buf = buf.slice(i + 2)) {
+      const line = buf.slice(0, i);
+      if (!line.startsWith("data: ")) continue;
+      const ev = JSON.parse(line.slice(6));
+      // A wallet run on a warm fork takes ~0.3 s, too fast to follow, so steps are played at a readable pace.
+      // The durations shown come from the server's timestamps, so they stay real.
+      playback = playback.then(async () => { await run.handle(ev); if (ev.type === "step" || ev.type === "tool") await sleep(200); });
+    }
+  }
+  await playback;
+}
+
 async function send(text) {
   text = text.trim();
   if (!text) return;
@@ -1125,22 +1204,7 @@ async function send(text) {
                                          body: JSON.stringify({ conversationId, message: text }) });
     if (!r.ok) { const body = await r.json().catch(() => ({})); add("msg error", esc(body.error || r.statusText)); return; }
     run = Run();
-    const reader = r.body.getReader(), decoder = new TextDecoder();
-    let buf = "", playback = Promise.resolve();
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      for (let i; (i = buf.indexOf("\n\n")) >= 0; buf = buf.slice(i + 2)) {
-        const line = buf.slice(0, i);
-        if (!line.startsWith("data: ")) continue;
-        const ev = JSON.parse(line.slice(6));
-        // A wallet run on a warm fork takes ~0.3 s, too fast to follow, so steps are played at a readable pace.
-        // The durations shown come from the server's timestamps, so they stay real.
-        playback = playback.then(async () => { await run.handle(ev); if (ev.type === "step" || ev.type === "tool") await sleep(200); });
-      }
-    }
-    await playback;
+    await play(run, r);
     if (!run.ended()) { run.end("error"); add("msg error", "The connection closed before the agent finished."); }
   } catch (e) {
     if (run) run.end("error");
@@ -1166,7 +1230,7 @@ $("input").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventD
 loadPolicy();
 async function openChat() {
   $("log").innerHTML = "";
-  say("COORDINATOR", "Hi! I pass your message to the agent for the job. The **Trader** shows balances, quotes across PancakeSwap and Uniswap, and swaps " +
+  say("COORDINATOR", "Hi! I pass your message to the agent for the job. The **Trader** shows balances, quotes across PancakeSwap and Uniswap, and drafts swaps for you to sign " +
     "(also at a limit price, filling in part). **Orders** drafts limit and stop-loss orders for you to sign. **Risk** checks signature requests. " +
     "Each has only its own tools, and every run is drawn live, down to each check the wallet makes. Chats are kept for a week.");
   try { (await getJson("/api/chat/" + conversationId)).forEach(t => { said(t.message); say(t.agent, t.reply); }); }

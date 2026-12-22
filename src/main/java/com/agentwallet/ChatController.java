@@ -125,10 +125,7 @@ public class ChatController {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
                     "this demo allows " + perMinute + " messages a minute per visitor; try again in a minute");
         }
-        StreamingResponseBody body = out -> Progress.listen(
-                step -> send(out, Map.of("type", "step", "step", step.step(), "state", step.state(),
-                        "detail", String.valueOf(step.detail()), "data", step.data())),
-                () -> turn(id, req.message(), out));
+        StreamingResponseBody body = out -> Progress.listen(step -> send(out, step.event()), () -> turn(id, req.message(), out));
         return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM).header("Cache-Control", "no-cache").body(body);
     }
 
@@ -219,8 +216,12 @@ public class ChatController {
         return reply;
     }
 
-    /** One SSE event. Never throws: if the tab is gone, the turn (and any swap in it) still finishes. */
     private void send(OutputStream out, Map<String, ?> event) {
+        sse(json, out, event);
+    }
+
+    /** One SSE event. Never throws: if the tab is gone, the turn (and any swap in it) still finishes. */
+    static void sse(ObjectMapper json, OutputStream out, Map<String, ?> event) {
         try {
             var timed = new LinkedHashMap<String, Object>(event);
             timed.put("at", System.currentTimeMillis());   // the page shows real durations even when it paces playback

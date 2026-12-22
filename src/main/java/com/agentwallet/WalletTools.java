@@ -5,7 +5,7 @@ import com.agentwallet.Orders.OrderView;
 import com.agentwallet.SignatureGuard.Verdict;
 import com.agentwallet.Store.Trade;
 import com.agentwallet.WalletService.QuoteView;
-import com.agentwallet.WalletService.SignedIntent;
+import com.agentwallet.WalletService.SwapDraft;
 import java.util.List;
 import java.util.Map;
 import org.springframework.ai.tool.annotation.Tool;
@@ -39,12 +39,14 @@ public class WalletTools {
         return wallet.quote(tokenIn, tokenOut, amount);
     }
 
-    @Tool(name = "swap", description = "Swap tokens from the agent wallet. Signs an EIP-712 SwapIntent, then executes it only if "
-            + "the signature, nonce, policy (allowlist, per-trade cap, slippage, deadline) and an on-chain simulation all pass. "
-            + "Routes by the owner's routing mode (one pool, a split across DEXes, or a solver competition) and approves the "
-            + "exact amount only. For a limit order give minAmountOut; with allowPartialFill only the parts that pay at least "
-            + "that price fill and the rest stays in the wallet. Returns status FILLED, PARTIAL, BLOCKED (with reasons) or FAILED.")
-    public Trade swap(
+    @Tool(name = "swap", description = "Draft a token swap from the agent wallet. Drafts only: nothing is signed and nothing moves, "
+            + "and you cannot sign. The wallet quotes every pool, lets the solvers bid by the owner's routing mode (one pool, a split "
+            + "across DEXes, or a solver competition) and builds an EIP-712 SwapIntent with a minimum out. The user reads it and "
+            + "signs it with the Sign swap button on the page within 5 minutes; only then does it run, if the signature, nonce, "
+            + "policy (allowlist, per-trade cap, slippage, deadline) and an on-chain simulation all pass, approving the exact amount "
+            + "only. For a limit order give minAmountOut; with allowPartialFill only the parts that pay at least that price fill "
+            + "and the rest stays in the wallet.")
+    public Map<String, Object> swap(
             @ToolParam(description = "token to sell: WBNB, USDT, USDC, BUSD, CAKE or its address. Not native BNB, which only "
                     + "wrap_bnb can use: never put WBNB here when the user said BNB") String tokenIn,
             @ToolParam(description = "token to buy: WBNB, USDT, USDC, BUSD, CAKE or its address") String tokenOut,
@@ -54,18 +56,22 @@ public class WalletTools {
                     + "units, e.g. \"900\"; overrides slippageBps") String minAmountOut,
             @ToolParam(required = false, description = "true to fill only the parts that pay at least minAmountOut / amount and "
                     + "keep the rest; default false: all of it or nothing") Boolean allowPartialFill) {
-        SignedIntent signed = wallet.signIntent(tokenIn, tokenOut, amount, slippageBps == null ? 50 : slippageBps, minAmountOut,
-                Boolean.TRUE.equals(allowPartialFill));
-        return wallet.execute(signed.intent(), signed.signature());
+        return drafted(wallet.draftIntent(tokenIn, tokenOut, amount, slippageBps == null ? 50 : slippageBps, minAmountOut,
+                Boolean.TRUE.equals(allowPartialFill)));
     }
 
-    @Tool(name = "wrap_bnb", description = "Wrap the wallet's native BNB into WBNB, exactly 1 WBNB per BNB, through WBNB.deposit. "
-            + "Signs an EIP-712 SwapIntent (tokenIn native BNB, tokenOut WBNB), then executes it only if the signature, nonce, "
-            + "policy (the owner's BNB per-trade cap, deadline) and an on-chain simulation all pass. No approval is needed. "
-            + "Native BNB can only be wrapped, never swapped directly. Returns status FILLED, BLOCKED (with reasons) or FAILED.")
-    public Trade wrapBnb(@ToolParam(description = "amount of BNB in BNB units, e.g. \"0.5\"") String amount) {
-        SignedIntent signed = wallet.signIntent("BNB", "WBNB", amount, 0, null, false);
-        return wallet.execute(signed.intent(), signed.signature());
+    @Tool(name = "wrap_bnb", description = "Draft wrapping the wallet's native BNB into WBNB, exactly 1 WBNB per BNB, through "
+            + "WBNB.deposit. Drafts only: nothing is signed and nothing moves, and you cannot sign. The user signs it with the "
+            + "Sign swap button on the page within 5 minutes; only then does it run, if the signature, nonce, policy (the owner's "
+            + "BNB per-trade cap, deadline) and an on-chain simulation all pass. Native BNB can only be wrapped, never swapped directly.")
+    public Map<String, Object> wrapBnb(@ToolParam(description = "amount of BNB in BNB units, e.g. \"0.5\"") String amount) {
+        return drafted(wallet.draftIntent("BNB", "WBNB", amount, 0, null, false));
+    }
+
+    private static Map<String, Object> drafted(SwapDraft d) {
+        return Map.of("draft", d, "next", "Show the user this draft in your own short words: amount, minimum out and route. "
+                + "They sign it with the Sign swap button on the page (or the owner's POST /api/intents/" + d.id() + "/sign) "
+                + "within 5 minutes. Until then nothing has moved, so never say it went through.");
     }
 
     @Tool(name = "check_signature", description = "Call before signing any EIP-712 typed-data request, e.g. from a dApp. "

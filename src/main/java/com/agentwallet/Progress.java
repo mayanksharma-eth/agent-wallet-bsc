@@ -10,7 +10,12 @@ import java.util.function.Consumer;
  */
 final class Progress {
 
-    record Step(String step, String state, String detail, Map<String, ?> data) {}
+    record Step(String step, String state, String detail, Map<String, ?> data) {
+        /** As the page reads it from a stream. */
+        Map<String, ?> event() {
+            return Map.of("type", "step", "step", step, "state", state, "detail", String.valueOf(detail), "data", data);
+        }
+    }
 
     private static final ThreadLocal<Consumer<Step>> LISTENER = new ThreadLocal<>();
 

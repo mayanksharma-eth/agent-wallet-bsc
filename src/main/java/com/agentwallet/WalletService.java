@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -48,6 +49,13 @@ public class WalletService {
 
     public record SignedIntent(SwapIntent intent, String signature, String route, String quotedOut) {}
 
+    /**
+     * A swap or wrap as the agent drafts it: the intent to be signed, unsigned, and the same fields for people. The id is
+     * the intent's random nonce, so a stale card can never name another draft.
+     */
+    public record SwapDraft(String id, String tokenIn, String tokenOut, String amountIn, String minOut, String quotedOut,
+                            String route, String slippage, boolean partial, long deadline, String domain, SwapIntent intent) {}
+
     private final WalletProperties props;
     private final Chain chain;
     private final Dexes dexes;
@@ -55,6 +63,8 @@ public class WalletService {
     private final PolicyEngine policy;
     private final Store store;
     private final SecureRandom random = new SecureRandom();
+    // ponytail: drafts live in memory and die with the app; each expires 5 minutes after it is drafted anyway
+    private final Map<String, SwapDraft> drafts = new ConcurrentHashMap<>();
 
     public WalletService(WalletProperties props, Chain chain, Dexes dexes, IntentSigner signer,
                          PolicyEngine policy, Store store) {
@@ -77,12 +87,13 @@ public class WalletService {
     }
 
     /**
-     * Builds a SwapIntent from the live winning plan and signs it with the agent key. Does not execute.
+     * Builds a SwapIntent from the live winning plan, unsigned: the agent's whole part in a swap. Nothing is signed and
+     * nothing moves until the user signs it ({@link #sign}).
      * @param limit minAmountOut in tokenOut units, or null to take the plan's output less slippageBps
      */
-    public SignedIntent signIntent(String tokenIn, String tokenOut, String amount, int slippageBps, String limit,
-                                   boolean allowPartialFill) {
-        if ("BNB".equalsIgnoreCase(tokenIn) || SwapIntent.NATIVE.equalsIgnoreCase(tokenIn)) return signWrap(tokenOut, amount);
+    public SwapDraft draftIntent(String tokenIn, String tokenOut, String amount, int slippageBps, String limit,
+                                 boolean allowPartialFill) {
+        if ("BNB".equalsIgnoreCase(tokenIn) || SwapIntent.NATIVE.equalsIgnoreCase(tokenIn)) return draftWrap(tokenOut, amount);
         if (slippageBps < 0 || slippageBps > 10_000) throw new IllegalArgumentException("slippageBps must be 0..10000");
         Token in = require(tokenIn), out = require(tokenOut);
         BigInteger amountIn = in.toRaw(amount);
@@ -93,18 +104,13 @@ public class WalletService {
                 : best.amountOut().multiply(BPS.subtract(BigInteger.valueOf(slippageBps))).divide(BPS);
         var intent = new SwapIntent(in.address(), out.address(), amountIn, minOut, new BigInteger(64, random),
                 Instant.now().getEpochSecond() + INTENT_TTL_SECONDS, allowPartialFill);
-        String signature = signer.sign(intent);
         String symbolOut = props.symbol(out.address());
-        Progress.ok("sign", "EIP-712 SwapIntent signed by the agent key", Map.of("nonce", intent.nonce().toString(),
-                "minOut", out.format(minOut) + " " + symbolOut,
-                "slippage", limit != null ? "limit " + price(in, out, amountIn, minOut) + " " + symbolOut : slippageBps / 100.0 + "%",
-                "partial", allowPartialFill, "deadline", intent.deadline(),
-                "domain", "AgentWallet · v1 · chainId " + props.chainId()));
-        return new SignedIntent(intent, signature, best.describe(), out.format(best.amountOut()));
+        return keep(intent, best.describe(), out.format(best.amountOut()) + " " + symbolOut,
+                limit != null ? "limit " + price(in, out, amountIn, minOut) + " " + symbolOut : slippageBps / 100.0 + "%");
     }
 
     /** Native BNB into WBNB: no quote, no solver, no approval. minAmountOut is the amount itself, 1 WBNB per BNB. */
-    private SignedIntent signWrap(String tokenOut, String amount) {
+    private SwapDraft draftWrap(String tokenOut, String amount) {
         Token wbnb = require("WBNB");
         if (!wbnb.address().equalsIgnoreCase(props.token(tokenOut) == null ? "" : props.token(tokenOut).address())) {
             throw new IllegalArgumentException("native BNB can only be wrapped into WBNB, not swapped for " + tokenOut);
@@ -112,11 +118,36 @@ public class WalletService {
         BigInteger amountIn = BNB.toRaw(amount);
         var intent = new SwapIntent(SwapIntent.NATIVE, wbnb.address(), amountIn, amountIn, new BigInteger(64, random),
                 Instant.now().getEpochSecond() + INTENT_TTL_SECONDS, false);
-        String signature = signer.sign(intent);
-        Progress.ok("sign", "EIP-712 SwapIntent signed by the agent key: wrap native BNB into WBNB", Map.of(
-                "nonce", intent.nonce().toString(), "minOut", wbnb.format(amountIn) + " WBNB", "slippage", "0%",
-                "partial", false, "deadline", intent.deadline(), "domain", "AgentWallet · v1 · chainId " + props.chainId()));
-        return new SignedIntent(intent, signature, "WBNB.deposit", wbnb.format(amountIn));
+        return keep(intent, "WBNB.deposit", wbnb.format(amountIn) + " WBNB", "0%");
+    }
+
+    private SwapDraft keep(SwapIntent intent, String route, String quotedOut, String slippage) {
+        boolean wrap = SwapIntent.NATIVE.equalsIgnoreCase(intent.tokenIn());
+        Token in = wrap ? BNB : props.token(intent.tokenIn()), out = props.token(intent.tokenOut());
+        String symbolOut = props.symbol(intent.tokenOut());
+        var d = new SwapDraft(intent.nonce().toString(), wrap ? "BNB" : props.symbol(intent.tokenIn()), symbolOut,
+                in.format(intent.amountIn()), out.format(intent.minAmountOut()) + " " + symbolOut, quotedOut, route, slippage,
+                intent.allowPartialFill(), intent.deadline(), "AgentWallet · v1 · chainId " + props.chainId(), intent);
+        long now = Instant.now().getEpochSecond();
+        drafts.values().removeIf(old -> old.deadline() <= now);
+        drafts.put(d.id(), d);
+        Progress.ok("draft", "EIP-712 SwapIntent drafted, not signed: it runs only once the user signs it", Map.of(
+                "nonce", d.id(), "minOut", d.minOut(), "slippage", slippage, "partial", d.partial(), "deadline", d.deadline(),
+                "domain", d.domain()));
+        return d;
+    }
+
+    /**
+     * The user's signature on a draft they have read: a click on the page or the owner's REST call, never an agent tool.
+     * A draft is signed once: it is gone afterwards, so a second click can't sign it again. Does not execute.
+     */
+    public SignedIntent sign(String id) {
+        SwapDraft d = drafts.remove(id);
+        if (d == null) throw new IllegalArgumentException("no unsigned swap draft " + id + ": it was signed already or expired; ask the agent for a new one");
+        if (d.deadline() <= Instant.now().getEpochSecond()) {
+            throw new IllegalArgumentException("swap draft " + id + " expired before it was signed; ask the agent for a new one");
+        }
+        return new SignedIntent(d.intent(), signer.sign(d.intent()), d.route(), d.quotedOut());
     }
 
     // ponytail: one global lock serialises sends from the single wallet (tx nonces); per-wallet queues if there are many wallets

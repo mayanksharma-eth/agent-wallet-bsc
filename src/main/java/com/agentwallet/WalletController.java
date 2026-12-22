@@ -7,13 +7,15 @@ import com.agentwallet.Store.Trade;
 import com.agentwallet.Store.Transfer;
 import com.agentwallet.WalletProperties.Policy;
 import com.agentwallet.WalletService.QuoteView;
-import com.agentwallet.WalletService.SignedIntent;
+import com.agentwallet.WalletService.SwapDraft;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 @RestController
 @RequestMapping("/api")
@@ -43,10 +46,11 @@ public class WalletController {
     private final WalletProperties props;
     private final PolicyEngine policy;
     private final Orders orders;
+    private final ObjectMapper json;
     private final byte[] ownerToken;
 
     public WalletController(WalletService wallet, SignatureGuard guard, Store store, Chain chain, WalletProperties props,
-                            PolicyEngine policy, Orders orders, @Value("${wallet.owner-token:}") String ownerToken) {
+                            PolicyEngine policy, Orders orders, ObjectMapper json, @Value("${wallet.owner-token:}") String ownerToken) {
         this.wallet = wallet;
         this.guard = guard;
         this.store = store;
@@ -54,6 +58,7 @@ public class WalletController {
         this.props = props;
         this.policy = policy;
         this.orders = orders;
+        this.json = json;
         this.ownerToken = ownerToken.getBytes(StandardCharsets.UTF_8);
     }
 
@@ -127,17 +132,39 @@ public class WalletController {
         return wallet.quote(tokenIn, tokenOut, amount);
     }
 
-    /** The agent's signing step: returns a signed SwapIntent. Nothing is executed. */
+    /** Drafts a SwapIntent: quoted and solved, unsigned, nothing executed. Its id is the intent's nonce. */
     @PostMapping("/intents")
-    public SignedIntent sign(@RequestBody IntentRequest r) {
-        return wallet.signIntent(r.tokenIn(), r.tokenOut(), r.amount(), r.slippageBps() == null ? 50 : r.slippageBps(),
+    public SwapDraft draft(@RequestBody IntentRequest r) {
+        return wallet.draftIntent(r.tokenIn(), r.tokenOut(), r.amount(), r.slippageBps() == null ? 50 : r.slippageBps(),
                 r.minAmountOut(), Boolean.TRUE.equals(r.allowPartialFill()));
+    }
+
+    /** The user's signature on a swap draft they have read. Not an agent tool. Needs X-Owner-Token when OWNER_TOKEN is set. */
+    @PostMapping("/intents/{id}/sign")
+    public ResponseEntity<?> signIntent(@PathVariable String id, @RequestHeader(value = "X-Owner-Token", required = false) String token) {
+        if (!owner(token)) return notOwner("sign a swap");
+        return ResponseEntity.ok(wallet.sign(id));
     }
 
     @PostMapping("/intents/execute")
     public Trade execute(@RequestBody ExecuteRequest r) {
         if (r.intent() == null || r.signature() == null) throw new IllegalArgumentException("intent and signature are required");
         return wallet.execute(r.intent(), r.signature());
+    }
+
+    /** The same, streamed as Server-Sent Events (?live), so the page draws each check as it runs. The last event holds the trade. */
+    @PostMapping(value = "/intents/execute", params = "live")
+    public ResponseEntity<StreamingResponseBody> executeLive(@RequestBody ExecuteRequest r) {
+        if (r.intent() == null || r.signature() == null) throw new IllegalArgumentException("intent and signature are required");
+        String tool = SwapIntent.NATIVE.equalsIgnoreCase(r.intent().tokenIn()) ? "wrap_bnb" : "swap";
+        StreamingResponseBody body = out -> Progress.listen(step -> ChatController.sse(json, out, step.event()), () -> {
+            try {
+                ChatController.sse(json, out, Map.of("type", "tool_done", "name", tool, "result", wallet.execute(r.intent(), r.signature())));
+            } catch (RuntimeException e) {
+                ChatController.sse(json, out, Map.of("type", "error", "error", String.valueOf(e.getMessage())));
+            }
+        });
+        return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM).header("Cache-Control", "no-cache").body(body);
     }
 
     @GetMapping("/trades")

@@ -13,6 +13,7 @@ export FOUNDRY_DISABLE_NIGHTLY_WARNING=1
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 get() { curl -sS "$API$1"; }
 post() { curl -sS -X POST "$API$1" -H 'content-type: application/json' --data "$2"; }
+sign() { curl -sS -X POST "$API/api/intents/$(jq -r .id <<<"$1")/sign" -H "X-Owner-Token: ${OWNER_TOKEN:-}"; }   # the user's signature, never the agent's
 expect() { # expect <json> <jq-filter> <value> <label>
   local got; got=$(jq -r "$2" <<<"$1")
   if [[ "$got" == "$3" ]]; then printf '\033[32m✓ %s\033[0m\n' "$4"; else printf '\033[31m✗ %s: expected %s, got %s\033[0m\n' "$4" "$3" "$got"; exit 1; fi
@@ -29,10 +30,13 @@ get /api/wallet/balances | jq
 step "3. Quote 1 WBNB -> USDT across every PancakeSwap and Uniswap pool (V2 and each V3 fee tier)"
 get '/api/quote?tokenIn=WBNB&tokenOut=USDT&amount=1' | jq
 
-step "4. Agent signs a SwapIntent (EIP-712): 1 WBNB -> USDT, 0.5% max slippage"
-SIGNED=$(post /api/intents '{"tokenIn":"WBNB","tokenOut":"USDT","amount":"1","slippageBps":50}')
+step "4. Agent drafts a SwapIntent: 1 WBNB -> USDT, 0.5% max slippage. The user signs it (EIP-712)"
+DRAFT=$(post /api/intents '{"tokenIn":"WBNB","tokenOut":"USDT","amount":"1","slippageBps":50}')
+jq <<<"$DRAFT"; expect "$DRAFT" 'has("signature")' false "the draft carries no signature"
+SIGNED=$(sign "$DRAFT")
 jq <<<"$SIGNED"
 EXEC=$(jq -c '{intent, signature}' <<<"$SIGNED")
+R=$(sign "$DRAFT"); expect "$R" '.error | startswith("no unsigned swap draft")' true "a draft is signed only once"
 
 step "5. Check the agent's own SwapIntent with the signature guard"
 TYPED=$(jq -c --argjson chain "$(get /api/wallet | jq .chainId)" '{types: {EIP712Domain: [{name:"name",type:"string"},{name:"version",type:"string"},{name:"chainId",type:"uint256"}],
@@ -49,12 +53,12 @@ TX=$(jq -r '.txHash | split(",")[0]' <<<"$R")   # a split trade has one tx per l
 step "7. Replay the same signed intent"
 R=$(post /api/intents/execute "$EXEC"); jq "$trade_view" <<<"$R"; expect "$R" .status BLOCKED "replay BLOCKED (nonce)"
 
-step "8. Agent signs 5 WBNB -> USDT (policy cap is 2 WBNB per trade)"
-BIG=$(post /api/intents '{"tokenIn":"WBNB","tokenOut":"USDT","amount":"5"}' | jq -c '{intent, signature}')
+step "8. Agent drafts 5 WBNB -> USDT and the user signs it (policy cap is 2 WBNB per trade)"
+BIG=$(sign "$(post /api/intents '{"tokenIn":"WBNB","tokenOut":"USDT","amount":"5"}')" | jq -c '{intent, signature}')
 R=$(post /api/intents/execute "$BIG"); jq "$trade_view" <<<"$R"; expect "$R" .status BLOCKED "5 WBNB BLOCKED (per-trade cap)"
 
 step "9. Tamper with a signed intent: raise amountIn from 1 to 1.5 WBNB after signing"
-TAMPERED=$(post /api/intents '{"tokenIn":"WBNB","tokenOut":"USDT","amount":"1"}' \
+TAMPERED=$(sign "$(post /api/intents '{"tokenIn":"WBNB","tokenOut":"USDT","amount":"1"}')" \
   | jq -c '{intent: (.intent | .amountIn = "1500000000000000000"), signature}')
 R=$(post /api/intents/execute "$TAMPERED"); jq "$trade_view" <<<"$R"; expect "$R" .status BLOCKED "tampered intent BLOCKED (signature)"
 

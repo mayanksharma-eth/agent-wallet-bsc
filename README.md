@@ -6,7 +6,7 @@ Java 21 · Spring Boot 3.4 · web3j · Spring AI MCP · PancakeSwap + Uniswap (V
 ## Why this exists
 
 An LLM that can call `swap` can also be talked into a bad trade, an unlimited approval, or a drainer's Permit2 signature.
-This service sits between the agent and the chain. The agent signs an EIP-712 intent, and the wallet executes only what the signature, the nonce, the policy and an on-chain simulation all allow.
+This service sits between the agent and the chain. The agent only drafts an EIP-712 intent, you sign it, and the wallet executes only what the signature, the nonce, the policy and an on-chain simulation all allow.
 It exposes the same guarded path over REST and as MCP tools, so Claude or any other MCP client can trade without raw transaction power.
 
 ## Architecture
@@ -23,8 +23,9 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
  │  WalletTools (9 @Tool methods)                      WalletController                       │
  │              └──────────────────────┬──────────────────────┘                               │
  │                               WalletService                                                │
- │  sign     quote every pool ─► solvers bid ─► SwapIntent{tokenIn, tokenOut, amountIn,       │
- │           minAmountOut, nonce, deadline, allowPartialFill} ─► IntentSigner (EIP-712)       │
+ │  draft    quote every pool ─► solvers bid ─► SwapIntent{tokenIn, tokenOut, amountIn,       │
+ │  (agent)  minAmountOut, nonce, deadline, allowPartialFill}, unsigned                       │
+ │  sign     the user's click ─► IntentSigner (EIP-712)                                       │
  │  execute  ① recover signer == wallet   ② re-bid + PolicyEngine   ③ burn nonce (H2 PK)      │
  │           ④ approve each router exactly its legs   ⑤ eth_call every leg   ⑥ send legs      │
  │                                                                                            │
@@ -45,7 +46,7 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
 |---|---|
 | [`IntentSigner`](src/main/java/com/agentwallet/IntentSigner.java) | EIP-712 digest, sign, recover |
 | [`PolicyEngine`](src/main/java/com/agentwallet/PolicyEngine.java) | Pure checks that return human-readable reasons |
-| [`WalletService`](src/main/java/com/agentwallet/WalletService.java) | Quote, sign and the execute pipeline |
+| [`WalletService`](src/main/java/com/agentwallet/WalletService.java) | Quote, draft, sign (on the user's click) and the execute pipeline |
 | [`Dexes`](src/main/java/com/agentwallet/Dexes.java) | Every configured DEX: V2 `getAmountsOut`, QuoterV2 per V3 fee tier, and swap calldata for three router types (`StaticStruct` params) |
 | [`Solver`](src/main/java/com/agentwallet/Solver.java) | Turns pool quotes into a plan: one pool, a greedy split or a solver competition, and partial fills at a limit price |
 | [`Chain`](src/main/java/com/agentwallet/Chain.java) | `eth_call`, and simulate-then-send |
@@ -61,13 +62,15 @@ It exposes the same guarded path over REST and as MCP tools, so Claude or any ot
 
 ## How the wallet guard works
 
-The agent never gets a raw "send transaction" tool. It can read balances and quotes and ask for a swap, and the wallet decides whether the swap happens. There are two guards: every swap goes through a fixed chain of checks, and SignatureGuard scores any other typed data the agent is asked to sign.
+The agent never gets a raw "send transaction" tool, nor one that signs. It can read balances and quotes and draft a swap; you sign it, and the wallet decides whether the swap happens. There are two guards: every swap goes through a fixed chain of checks, and SignatureGuard scores any other typed data the agent is asked to sign.
 
-### 1. Swaps: sign an intent, then execute it
+### 1. Swaps: the agent drafts an intent, you sign it, the wallet executes it
 
-**Sign** (the `swap` tool, or `POST /api/intents`). The wallet quotes every pool it knows and lets the solvers bid (see [Routing](#2-routing-every-pool-solver-bids-splits-and-partial-fills)). It builds a `SwapIntent` with `minAmountOut` set to the winning plan's output minus the requested slippage, or to the agent's own limit. The intent also gets a random 64-bit nonce, a deadline 5 minutes ahead and `allowPartialFill`, and the wallet signs it as EIP-712 typed data (domain `AgentWallet`, version `1`, chain 31337).
+**Draft** (the `swap` tool, or `POST /api/intents`). The wallet quotes every pool it knows and lets the solvers bid (see [Routing](#2-routing-every-pool-solver-bids-splits-and-partial-fills)). It builds a `SwapIntent` with `minAmountOut` set to the winning plan's output minus the requested slippage, or to the agent's own limit. The intent also gets a random 64-bit nonce, a deadline 5 minutes ahead and `allowPartialFill`. It is not signed: the draft goes back to the agent, and to the page as a card, and the wallet keeps it under its nonce until the deadline.
 
-**Execute** (the same `swap` tool, or `POST /api/intents/execute`). The signature is checked first, and a bad signature stops the trade there. Any change to a signed field changes the EIP-712 digest, so the signature recovers a different address:
+**Sign** (the **Sign swap** button, or `POST /api/intents/{id}/sign` with `X-Owner-Token` when `OWNER_TOKEN` is set). No agent tool can do this. The wallet signs the draft exactly as it was shown, as EIP-712 typed data (domain `AgentWallet`, version `1`, chain 31337), and forgets it, so a draft is signed at most once.
+
+**Execute** (the page, right after you sign, or `POST /api/intents/execute`). The signature is checked first, and a bad signature stops the trade there. Any change to a signed field changes the EIP-712 digest, so the signature recovers a different address:
 
 ```
 sign:    digest(tokenIn, tokenOut, 1 WBNB,   minOut, nonce, deadline, allowPartialFill) → signature
@@ -95,7 +98,7 @@ Once those pass:
 - **The signed values go on-chain.** The signed `deadline` goes to every leg's router. Each leg gets its own on-chain `amountOutMinimum`: its share of `minAmountOut` by quote for a full fill, or the limit price times its amount for a partial fill. So the routers themselves revert if the price moves past them between simulation and inclusion.
 - **The result comes from the chain.** `realizedOut` is the sum of the `Transfer` logs in the legs' receipts, not the quote.
 
-**Wrapping BNB** (the `wrap_bnb` tool, or `POST /api/intents` with `tokenIn` `BNB` and `tokenOut` `WBNB`). Native BNB goes through the same signed intent. Its `tokenIn` is the placeholder address `0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE`, and `minAmountOut` equals the amount, because a wrap pays exactly 1 WBNB per BNB. Execution checks the signature and the nonce as for a swap, then the BNB per-trade cap (`BNB` in `wallet.policy.per-trade-cap`, editable in the Policy panel as "Max BNB wrapped per trade") and the deadline. It burns the nonce, simulates `WBNB.deposit()` with the BNB attached, and sends it. There's no quote, no solver and no approval, since the BNB travels as the transaction's value. `realizedOut` comes from the receipt's WBNB `Deposit` event. BNB can only be wrapped: any other `tokenOut` is refused (`native BNB can only be wrapped into WBNB`), and to sell BNB the agent wraps it first and then swaps the WBNB.
+**Wrapping BNB** (the `wrap_bnb` tool, or `POST /api/intents` with `tokenIn` `BNB` and `tokenOut` `WBNB`). Native BNB goes through the same intent, drafted by the agent and signed by you. Its `tokenIn` is the placeholder address `0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE`, and `minAmountOut` equals the amount, because a wrap pays exactly 1 WBNB per BNB. Execution checks the signature and the nonce as for a swap, then the BNB per-trade cap (`BNB` in `wallet.policy.per-trade-cap`, editable in the Policy panel as "Max BNB wrapped per trade") and the deadline. It burns the nonce, simulates `WBNB.deposit()` with the BNB attached, and sends it. There's no quote, no solver and no approval, since the BNB travels as the transaction's value. `realizedOut` comes from the receipt's WBNB `Deposit` event. BNB can only be wrapped: any other `tokenOut` is refused (`native BNB can only be wrapped into WBNB`), and to sell BNB the agent drafts a wrap and then a swap of the WBNB, and you sign the wrap first.
 
 ### 2. Routing: every pool, solver bids, splits and partial fills
 
@@ -264,7 +267,22 @@ allowance(wallet, SwapRouter02) afterwards: 0
   }
 }
 
-== 4. Agent signs a SwapIntent (EIP-712): 1 WBNB -> USDT, 0.5% max slippage
+== 4. Agent drafts a SwapIntent: 1 WBNB -> USDT, 0.5% max slippage. The user signs it (EIP-712)
+{
+  "id": "9767438819637117448",
+  "tokenIn": "WBNB",
+  "tokenOut": "USDT",
+  "amountIn": "1",
+  "minOut": "440.592218771842120481 USDT",
+  "quotedOut": "442.806250021951879881 USDT",
+  "route": "Uniswap V3 0.01%",
+  "slippage": "0.5%",
+  "partial": false,
+  "deadline": 1797634895,
+  "domain": "AgentWallet · v1 · chainId 31337",
+  "intent": { … the same SwapIntent as below … }
+}
+✓ the draft carries no signature
 {
   "intent": {
     "tokenIn": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
@@ -277,8 +295,9 @@ allowance(wallet, SwapRouter02) afterwards: 0
   },
   "signature": "0x95fb3a7159904ad19cd95de706b973f15e994d2090a74073244264fefaa5df4e5a1cdf16f6fc818377fe1739735a919b53d190e0e203008d361ca7069ba678601b",
   "route": "Uniswap V3 0.01%",
-  "quotedOut": "442.806250021951879881"
+  "quotedOut": "442.806250021951879881 USDT"
 }
+✓ a draft is signed only once
 
 == 5. Check the agent's own SwapIntent with the signature guard
 {
@@ -319,7 +338,7 @@ allowance(wallet, SwapRouter02) afterwards: 0
 }
 ✓ replay BLOCKED (nonce)
 
-== 8. Agent signs 5 WBNB -> USDT (policy cap is 2 WBNB per trade)
+== 8. Agent drafts 5 WBNB -> USDT and the user signs it (policy cap is 2 WBNB per trade)
 {
   "status": "BLOCKED",
   "amountIn": "5",
@@ -411,7 +430,7 @@ A web page where anyone can chat with the AI agents that run this wallet. They a
 
 The split is a security boundary, enforced in code rather than in the prompt. A pasted signature request can carry text written to trick an AI, so a message with pasted JSON skips the coordinator and goes straight to Risk, which has no tool that moves funds, and the other agents never see it later in the chat.
 
- [`ChatController`](src/main/java/com/agentwallet/ChatController.java) runs the tool loop itself against Gemini's OpenAI-compatible endpoint: Gemini signs each tool call and needs that signature sent back, which Spring AI 1.0's OpenAI client drops. Each turn is drawn live. `/api/chat` streams Server-Sent Events as the agent thinks, calls a tool, and as each wallet stage runs: quote, sign, signature, policy, nonce, approve, simulate, send. For swaps and quotes, the page draws a 3D stage: the fork as a platform with the wallet, the Guard gate, the Solver and one card per DEX standing on it. The DEX cards light up with their best quotes. Then the solvers bid, and the DEXes in the winning plan rise with their share of the trade. A ghost coin makes each leg's dry run. Then one coin per leg travels to its pool and the output coin returns, using the amounts from the receipts' Transfer events. A blocked intent bounces off the closed gate, and a reverted dry run bursts at its DEX. Other turns get a flat path diagram (Coordinator → Agent → Wallet → Guard → DEXes → Anvil). Under either is a timeline with each stage's real data: every pool's quote, every solver's bid, the signed intent, each router call and its calldata, and each leg's block, gas and tx hash, with a copyable `cast run` command to trace it. Steps are played at a readable pace, and the durations shown are the server's. Every attempt ends as FILLED, PARTIAL, BLOCKED or FAILED with the wallet's own reasons, next to the live balances and the policy.
+ [`ChatController`](src/main/java/com/agentwallet/ChatController.java) runs the tool loop itself against Gemini's OpenAI-compatible endpoint: Gemini signs each tool call and needs that signature sent back, which Spring AI 1.0's OpenAI client drops. Each turn is drawn live. `/api/chat` streams Server-Sent Events as the agent thinks, calls a tool, and as each wallet stage runs: quote, solve, draft. A swap the agent drafts appears as a card with a **Sign swap** button; pressing it signs the intent and streams the rest from `POST /api/intents/execute?live` into a new run: sign, signature, policy, nonce, approve, simulate, send. For swaps and quotes, the page draws a 3D stage: the fork as a platform with the wallet, the Guard gate, the Solver and one card per DEX standing on it. The DEX cards light up with their best quotes. Then the solvers bid, and the DEXes in the winning plan rise with their share of the trade. A ghost coin makes each leg's dry run. Then one coin per leg travels to its pool and the output coin returns, using the amounts from the receipts' Transfer events. A blocked intent bounces off the closed gate, and a reverted dry run bursts at its DEX. Other turns get a flat path diagram (Coordinator → Agent → Wallet → Guard → DEXes → Anvil). Under either is a timeline with each stage's real data: every pool's quote, every solver's bid, the signed intent, each router call and its calldata, and each leg's block, gas and tx hash, with a copyable `cast run` command to trace it. Steps are played at a readable pace, and the durations shown are the server's. Every attempt ends as FILLED, PARTIAL, BLOCKED or FAILED with the wallet's own reasons, next to the live balances and the policy.
 
 Chats are saved in the wallet's H2 database for a week, under a random id the browser tab holds, so a refresh or an app restart doesn't lose them. "New chat" starts over. The agents see the last 20 turns.
 
@@ -459,7 +478,7 @@ The page has a button for each. To see a large split, raise the WBNB cap in the 
 
 Two settings exist for strangers:
 
-- **Owner password.** With `OWNER_TOKEN` set, changing the policy and signing or cancelling an order need it in the `X-Owner-Token` header. The page asks for it once per tab. Visitors can swap and have the agent draft orders, but only you can change the caps or sign an order.
+- **Owner password.** With `OWNER_TOKEN` set, changing the policy, signing a swap and signing or cancelling an order need it in the `X-Owner-Token` header. The page asks for it once per tab. Visitors can have the agent quote and draft swaps and orders, but only you can change the caps or sign a swap or an order.
 - **Chat limit.** Each visitor gets `CHAT_PER_MINUTE` messages a minute (default 4) to protect your Gemini free-tier quota. The visitor's address comes from Caddy's `X-Forwarded-For`, which Caddy sets itself, so a client can't fake it.
 
 To deploy:
@@ -479,8 +498,9 @@ A swap that is in flight when the keeper resets the fork fails, and trade histor
 | GET | `/api/wallet/balances` | BNB and allowlisted token balances |
 | GET | `/api/wallet/transfers` | Indexed ERC-20 transfers to and from the wallet |
 | GET | `/api/quote?tokenIn=WBNB&tokenOut=USDT&amount=1` | Every pool's quote, plus the plan the routing mode picks |
-| POST | `/api/intents` `{tokenIn, tokenOut, amount, slippageBps, minAmountOut?, allowPartialFill?}` | Build and sign a SwapIntent (nothing is executed). `minAmountOut` makes it a limit order. `tokenIn` `BNB` with `tokenOut` `WBNB` signs a wrap |
-| POST | `/api/intents/execute` `{intent, signature}` | Run the checks above, then swap |
+| POST | `/api/intents` `{tokenIn, tokenOut, amount, slippageBps, minAmountOut?, allowPartialFill?}` | Draft a SwapIntent: unsigned, nothing executed. Its `id` is the nonce. `minAmountOut` makes it a limit order. `tokenIn` `BNB` with `tokenOut` `WBNB` drafts a wrap |
+| POST | `/api/intents/{id}/sign` | The user's signature on a draft they have read: returns `{intent, signature}`, executes nothing. Once per draft, within its 5 minutes. Needs `X-Owner-Token` when `OWNER_TOKEN` is set |
+| POST | `/api/intents/execute` `{intent, signature}` | Run the checks above, then swap. With `?live`, the same as Server-Sent Events: each stage, then the trade |
 | GET | `/api/trades` | Audit log: FILLED, PARTIAL, BLOCKED and FAILED attempts |
 | POST | `/api/signatures/check` (raw EIP-712 JSON) | `LOW` / `MEDIUM` / `HIGH` with reasons |
 | POST | `/api/orders` `{orderType, tokenIn, tokenOut, amount, priceToken, direction, triggerPrice \| triggerChangePercent, slippageBps?, expiresInHours?}` | Draft a LIMIT or STOP_LOSS order and return its summary (nothing is signed). Selling a token when its own price drops must be a STOP_LOSS |
@@ -500,8 +520,8 @@ The service runs a Spring AI MCP server over SSE at `http://127.0.0.1:8080/sse`.
 | Tool | What it does |
 |---|---|
 | `quote_swap` | Every pool's quote and the plan the routing mode picks (read-only) |
-| `swap` | Sign a SwapIntent and execute it through the full pipeline. Optional limit (`minAmountOut`) and `allowPartialFill`. Returns FILLED, PARTIAL, BLOCKED or FAILED |
-| `wrap_bnb` | Wrap native BNB into WBNB, 1 for 1, through the same signature, nonce, policy (BNB cap) and simulation checks |
+| `swap` | Draft a SwapIntent for the user to sign. It never signs. Optional limit (`minAmountOut`) and `allowPartialFill`. Once signed it runs through the full pipeline |
+| `wrap_bnb` | Draft wrapping native BNB into WBNB, 1 for 1. Once signed it runs through the same signature, nonce, policy (BNB cap) and simulation checks |
 | `check_signature` | Risk-score an EIP-712 payload before signing it |
 | `get_balances` | BNB and token balances |
 | `get_trades` | Recent attempts with reasons |
@@ -586,7 +606,7 @@ cd contracts && forge test --fork-url http://127.0.0.1:8545 -j 1
 ## Known limits
 
 - **Fork only.** The key is Anvil account #0, in plain config. There is no KMS, HSM or key rotation, and it has not been run on mainnet.
-- **One key does two jobs.** It signs intents and sends transactions, so the intent signature proves the intent was not changed between signing and execution and that a REST caller cannot forge one. It is not a second party's approval. In production the agent's signing key would be a separate, scoped session key.
+- **One key does two jobs.** It signs intents, on the user's click, and sends transactions. The click is the approval: the server holds the key, guarded by `OWNER_TOKEN` on the public demo. In production the user would sign in their own wallet (`eth_signTypedData_v4`), and the server could not sign at all.
 - **A split is several transactions, not one atomic swap.** Every leg is simulated before any is sent, but a leg can still fail after an earlier one filled. The trade is then `PARTIAL`, even for an all-or-nothing intent. An atomic split needs a router contract of its own.
 - **Single-hop pools only.** Each leg is one V2 pair or one V3 pool. There are no multi-hop paths (CAKE → WBNB → USDT), no PancakeSwap StableSwap or Infinity, no Uniswap V4 and no aggregator APIs.
 - **Splits and partial fills work in tenths of the amount,** and the leg cost is a flat 3 bps per extra leg, not a gas estimate.
@@ -597,11 +617,11 @@ cd contracts && forge test --fork-url http://127.0.0.1:8545 -j 1
 - **Changing the oracle pools, routers or stop-loss window deploys a new contract.** Orders already signed for the old address can't be filled by the app. Cancel them or let them expire.
 - **The public demo re-forks.** After a reset, open orders are still valid: the app redeploys the contract at the same address and approves Permit2 again. The transactions of earlier fills are gone from the new fork.
 - **Caps are per trade, in token units.** There are no daily or rolling limits and no USD-denominated caps.
-- **A failed swap still burns its nonce.** This is deliberate (fail closed): the agent signs a new intent.
+- **A failed swap still burns its nonce.** This is deliberate (fail closed): the agent drafts a new intent, and the user signs that.
 - **SignatureGuard knows only the Permit / Permit2 family and its own intents.** Any other typed data is MEDIUM ("unrecognised"). It does not decode `personal_sign`, Seaport orders or `setApprovalForAll` transactions.
 - **The transfer indexer's cursor is in memory and starts at the chain head on boot.** Transfers made while the service is down are not backfilled, and native BNB transfers are not indexed.
 - **One wallet, and sends are serialised by a single lock.**
-- **No authentication on REST, MCP or chat.** Only policy changes can be locked, with `OWNER_TOKEN`. The server binds to `127.0.0.1`. `demo/chat-demo.sh` and the public demo server deliberately open it to the internet: fork only, test funds, and anyone with the link can sign and execute swaps on the demo wallet and use your free-tier model quota, within the per-visitor chat limit.
+- **No authentication on REST, MCP or chat.** Only policy changes and signing swaps and orders can be locked, with `OWNER_TOKEN`. The server binds to `127.0.0.1`. `demo/chat-demo.sh` and the public demo server deliberately open it to the internet: fork only, test funds, and anyone with the link can have the agent draft swaps and orders on the demo wallet and use your free-tier model quota, within the per-visitor chat limit.
 - **The chat demo shares one wallet.** Everyone with the link sees the same balances and trades, and can edit the live policy unless `OWNER_TOKEN` is set. Chats go to Google under the Gemini free-tier terms, and its rate limits apply, counted per model. In December 2026 `gemini-3.5-flash-lite` allowed 15 calls a minute and `gemini-3-flash-preview` only 20 a day. A message takes about 3 calls (one to pick the agent, two for the agent), or 2 when it is one plain request. When one model runs out, the next in `chat.models` takes over; when all have, visitors are asked to try again in a minute.
 
 ## License
