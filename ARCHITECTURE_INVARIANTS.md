@@ -6,7 +6,7 @@ Java tests run with `mvn -B test`. Forge tests (`contracts/test/MandateOrders.t.
 
 ## Wallet-wide
 
-**W1. Fork only, as chain 31337.** Anvil runs BSC with `--chain-id 31337`. Every EIP-712 domain carries that chain id: the wallet's `SwapIntent` and Permit2's domain for orders. A signature made on the fork does not verify on BSC mainnet (chain 56). The key is Anvil account #0, a public test key, never a real key.
+**W1. Fork only, as chain 31337.** Anvil runs BSC with `--chain-id 31337`. Every EIP-712 domain carries that chain id: the wallet's `SwapIntent` and Permit2's domain for orders. A signature made on the fork does not verify on BSC mainnet (chain 56). The server's key is Anvil account #0, a public test key, never a real key. A visitor may connect their own wallet: it shares its address and signs a `SwapIntent` for chain 31337, and its key never leaves it. The page asks a real wallet for nothing else: no transaction, no approval, no signature for another chain.
 Enforced in `wallet.chain-id`, `docker-compose.yml`, `contracts/foundry.toml`, and in `SignatureGuard`, which rates any other chain id HIGH.
 Tests: `IntentSignerTest` (cast vectors on chain 31337), `test_forkSignature_doesNotWorkOnMainnetChainId`.
 
@@ -25,7 +25,7 @@ Tests: `IntentSignerTest` (each field tampered), `PolicyEngineTest` (replay), `t
 **W5. Refusals are human-readable.** Policy blocks, order-draft refusals and order status changes each carry a sentence saying why, such as `the trigger is already met: WBNB is 449.976 USDT now (10-min TWAP)`.
 
 **W6. The agents draft; the user signs.** The agents' tools, all of them together, are `get_balances`, `quote_swap`, `swap`, `wrap_bnb`, `get_trades`, `check_signature`, `draft_order`, `list_orders` and `cancel_order`. Three actions are not agent tools, only a person's click on the page or a REST call (with `X-Owner-Token` when `OWNER_TOKEN` is set):
-- signing a swap or BNB wrap: `POST /api/intents/{id}/sign`
+- signing a swap or BNB wrap for the demo wallet: `POST /api/intents/{id}/sign`. A draft made for a connected wallet is signed in that wallet (`eth_signTypedData_v4`), and this endpoint refuses it
 - signing an order: `POST /api/orders/{id}/sign`
 - cancelling a signed order: `POST /api/orders/{id}/cancel`
 
@@ -41,6 +41,9 @@ Tests: `SwapDraftTest` (the tool's result carries no signature; a second sign is
 
 The test for pasted data is a `{` in the message. An attack pasted as plain prose still reaches the coordinator, and then the policy, the simulation and the user's own signature on swaps and orders are what limit it. MCP clients are not split up: they get all nine tools.
 Tests: `ChatControllerTest` (offered tools, a call to another agent's tool, pasted data).
+
+**W9. A swap runs only as the address that signed it.** `WalletService.execute` recovers the signer and compares it with the wallet the request names, before anything else. Only then does `Chain.as` have Anvil impersonate that address, so naming someone's address lets you read and draft, never trade. Anvil itself is never public: browser wallets reach the fork through `/rpc`, which passes a fixed list of read methods (`RpcController.READS`).
+Tests: `SwapDraftTest` (the server's signature on a visitor's draft is refused, both ways).
 
 ## Limit and stop-loss orders
 
@@ -87,4 +90,4 @@ Statuses run `DRAFT → OPEN → TRIGGERED → FILLED | CANCELLED | EXPIRED`.
 
 ## Follow-ups: known breaks
 
-**F1. Swaps and orders are signed by the server-held key on the user's click.** The demo has one key, so the click is the approval, guarded by `OWNER_TOKEN` on the public demo. Signing in the user's own wallet (for example `eth_signTypedData_v4` in the browser) would leave the server unable to sign at all.
+**F1. The demo wallet's swaps, and all orders, are signed by the server-held key on the user's click.** The click is the approval, guarded by `OWNER_TOKEN` on the public demo. Swaps from a connected wallet no longer have this break: the user signs them in their own wallet. Orders still do, and are refused for a connected wallet.

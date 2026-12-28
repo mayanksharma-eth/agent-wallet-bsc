@@ -46,6 +46,12 @@ chat:
   models: ${GEMINI_MODEL:gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3-flash-preview}
   per-minute: ${CHAT_PER_MINUTE:4}   # messages per visitor address per minute (0 = no limit): protects the free model quota
 
+# The page's waitlist form. Needs a Resend key that may add contacts and send from the domain in `from`.
+waitlist:
+  base-url: https://api.resend.com
+  api-key: ${API_KEY_RESEND:}
+  from: "Mandate <waitlist@mandate.fund>"
+
 # Addresses are quoted on purpose: unquoted 0x... values are parsed by YAML as hex integers.
 # All verified on a BSC fork (bytecode, router -> factory/WBNB wiring, token symbol/decimals) and against the
 # DEXes' own docs: https://developer.pancakeswap.finance/contracts and Uniswap's BNB Chain deployment pages.

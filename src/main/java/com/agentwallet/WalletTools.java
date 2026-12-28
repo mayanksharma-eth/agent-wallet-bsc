@@ -8,6 +8,7 @@ import com.agentwallet.WalletService.QuoteView;
 import com.agentwallet.WalletService.SwapDraft;
 import java.util.List;
 import java.util.Map;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
@@ -15,6 +16,9 @@ import org.springframework.stereotype.Component;
 /** The MCP surface. Same code paths as the REST API. */
 @Component
 public class WalletTools {
+
+    /** ToolContext key: the address a chat turn acts for. */
+    static final String WALLET = "wallet";
 
     private final WalletService wallet;
     private final SignatureGuard guard;
@@ -26,6 +30,20 @@ public class WalletTools {
         this.guard = guard;
         this.store = store;
         this.orders = orders;
+    }
+
+    /** The visitor's connected wallet, set by the chat turn and never by the model; null (MCP, or none connected) is the demo wallet. */
+    private static String who(ToolContext context) {
+        return (String) context.getContext().get(WALLET);
+    }
+
+    // ponytail: the server signs orders, cancels and Permit2 allowances for the one demo wallet; a visitor's own wallet would
+    // have to sign the Permit2 witness in the browser and have its allowance kept in sync
+    private static void demoWalletOnly(ToolContext context) {
+        if (who(context) != null) {
+            throw new IllegalArgumentException("limit and stop-loss orders only work with the demo wallet for now; with a connected "
+                    + "wallet, swaps and wrapping BNB work. The user can switch back to the demo wallet on the page");
+        }
     }
 
     @Tool(name = "quote_swap", description = "Quote a swap on BNB Smart Chain across every pool of the wallet's DEXes (PancakeSwap and "
@@ -55,17 +73,19 @@ public class WalletTools {
             @ToolParam(required = false, description = "limit order: the least tokenOut to accept for the whole amount, in token "
                     + "units, e.g. \"900\"; overrides slippageBps") String minAmountOut,
             @ToolParam(required = false, description = "true to fill only the parts that pay at least minAmountOut / amount and "
-                    + "keep the rest; default false: all of it or nothing") Boolean allowPartialFill) {
+                    + "keep the rest; default false: all of it or nothing") Boolean allowPartialFill,
+            ToolContext context) {
         return drafted(wallet.draftIntent(tokenIn, tokenOut, amount, slippageBps == null ? 50 : slippageBps, minAmountOut,
-                Boolean.TRUE.equals(allowPartialFill)));
+                Boolean.TRUE.equals(allowPartialFill), who(context)));
     }
 
     @Tool(name = "wrap_bnb", description = "Draft wrapping the wallet's native BNB into WBNB, exactly 1 WBNB per BNB, through "
             + "WBNB.deposit. Drafts only: nothing is signed and nothing moves, and you cannot sign. The user signs it with the "
             + "Sign swap button on the page within 5 minutes; only then does it run, if the signature, nonce, policy (the owner's "
             + "BNB per-trade cap, deadline) and an on-chain simulation all pass. Native BNB can only be wrapped, never swapped directly.")
-    public Map<String, Object> wrapBnb(@ToolParam(description = "amount of BNB in BNB units, e.g. \"0.5\"") String amount) {
-        return drafted(wallet.draftIntent("BNB", "WBNB", amount, 0, null, false));
+    public Map<String, Object> wrapBnb(@ToolParam(description = "amount of BNB in BNB units, e.g. \"0.5\"") String amount,
+            ToolContext context) {
+        return drafted(wallet.draftIntent("BNB", "WBNB", amount, 0, null, false, who(context)));
     }
 
     private static Map<String, Object> drafted(SwapDraft d) {
@@ -83,13 +103,13 @@ public class WalletTools {
     }
 
     @Tool(name = "get_balances", description = "Native BNB and allowlisted token balances of the agent wallet.")
-    public Map<String, String> getBalances() {
-        return wallet.balances();
+    public Map<String, String> getBalances(ToolContext context) {
+        return wallet.balances(who(context));
     }
 
     @Tool(name = "get_trades", description = "Recent swap attempts, newest first: FILLED, PARTIAL, BLOCKED or FAILED with reasons and tx hashes.")
-    public List<Trade> getTrades(@ToolParam(required = false, description = "how many; default 20") Integer limit) {
-        return store.trades(limit == null ? 20 : limit);
+    public List<Trade> getTrades(@ToolParam(required = false, description = "how many; default 20") Integer limit, ToolContext context) {
+        return store.trades(wallet.account(who(context)).wallet(), limit == null ? 20 : limit);
     }
 
     @Tool(name = "draft_order", description = "Draft a limit or stop-loss order. Drafts only: nothing is signed and nothing moves. "
@@ -113,7 +133,9 @@ public class WalletTools {
                     + "for \"if it drops 15%\"; give this or triggerPrice") String triggerChangePercent,
             @ToolParam(required = false, description = "how far under the trigger price the fill may land, in basis points. Only if "
                     + "the user says; the default is the policy's max slippage for LIMIT and the stop-loss default for STOP_LOSS") Integer slippageBps,
-            @ToolParam(required = false, description = "hours until the order expires; default 168 (7 days), at most 720") Integer expiresInHours) {
+            @ToolParam(required = false, description = "hours until the order expires; default 168 (7 days), at most 720") Integer expiresInHours,
+            ToolContext context) {
+        demoWalletOnly(context);
         OrderView v = orders.draft(new OrderRequest(orderType, tokenIn, tokenOut, amount, priceToken, direction, triggerPrice,
                 triggerChangePercent, slippageBps, expiresInHours));
         return Map.of("order", v, "next", "Show the user this summary in your own short words, quoting the order line. "
@@ -122,13 +144,15 @@ public class WalletTools {
 
     @Tool(name = "list_orders", description = "The wallet's limit and stop-loss orders, newest first: DRAFT, OPEN, TRIGGERED, FILLED, "
             + "CANCELLED or EXPIRED, with each order's summary, fill transaction and reasons.")
-    public List<OrderView> listOrders(@ToolParam(required = false, description = "how many; default 20") Integer limit) {
+    public List<OrderView> listOrders(@ToolParam(required = false, description = "how many; default 20") Integer limit, ToolContext context) {
+        demoWalletOnly(context);
         return orders.list(limit == null ? 20 : limit);
     }
 
     @Tool(name = "cancel_order", description = "Cancel an order by id. A draft is discarded at once. A signed order needs the user: "
             + "this returns it with a Cancel button for the user to press, which invalidates its Permit2 nonce on-chain.")
-    public Map<String, Object> cancelOrder(@ToolParam(description = "the order id") Long id) {
+    public Map<String, Object> cancelOrder(@ToolParam(description = "the order id") Long id, ToolContext context) {
+        demoWalletOnly(context);
         OrderView v = orders.get(id);
         if (v.status().equals("DRAFT")) return Map.of("order", orders.cancel(id), "next", "The draft is discarded.");
         if (!v.status().equals("OPEN") && !v.status().equals("TRIGGERED")) {

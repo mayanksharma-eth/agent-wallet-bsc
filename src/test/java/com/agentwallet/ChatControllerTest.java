@@ -199,7 +199,7 @@ class ChatControllerTest {
     /** Sends one message and returns the event stream. */
     private String say(String conversationId, String message) throws Exception {
         var out = new ByteArrayOutputStream();
-        chat.chat(new ChatRequest(conversationId, message), new MockHttpServletRequest()).getBody().writeTo(out);
+        chat.chat(new ChatRequest(conversationId, message, null), new MockHttpServletRequest()).getBody().writeTo(out);
         return out.toString();
     }
 

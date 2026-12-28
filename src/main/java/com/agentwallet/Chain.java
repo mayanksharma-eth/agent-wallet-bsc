@@ -2,10 +2,13 @@ package com.agentwallet;
 
 import static org.web3j.protocol.core.DefaultBlockParameterName.LATEST;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,20 +16,30 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.web3j.abi.FunctionEncoder;
 import org.web3j.abi.FunctionReturnDecoder;
+import org.web3j.abi.TypeReference;
+import org.web3j.abi.datatypes.Address;
+import org.web3j.abi.datatypes.DynamicArray;
+import org.web3j.abi.datatypes.DynamicBytes;
 import org.web3j.abi.datatypes.Function;
 import org.web3j.abi.datatypes.Type;
+import org.web3j.abi.datatypes.generated.Uint256;
 import org.web3j.crypto.Credentials;
 import org.web3j.crypto.Keys;
 import org.web3j.crypto.RawTransaction;
 import org.web3j.crypto.TransactionEncoder;
 import org.web3j.protocol.Web3j;
+import org.web3j.protocol.core.DefaultBlockParameter;
 import org.web3j.protocol.core.DefaultBlockParameterName;
+import org.web3j.protocol.core.Request;
+import org.web3j.protocol.core.Response;
 import org.web3j.protocol.core.methods.request.Transaction;
 import org.web3j.protocol.core.methods.response.EthCall;
 import org.web3j.protocol.core.methods.response.EthEstimateGas;
 import org.web3j.protocol.core.methods.response.EthSendTransaction;
 import org.web3j.protocol.core.methods.response.TransactionReceipt;
+import org.web3j.protocol.core.methods.response.VoidResponse;
 import org.web3j.protocol.exceptions.TransactionException;
+import org.web3j.protocol.http.HttpService;
 import org.web3j.tx.response.PollingTransactionReceiptProcessor;
 import org.web3j.utils.Numeric;
 
@@ -39,6 +52,12 @@ public class Chain {
 
     private static final Logger log = LoggerFactory.getLogger(Chain.class);
 
+    /** 0.01 BNB: enough gas for any swap, kept in an account that has less so it can still trade on the fork. */
+    static final BigInteger GAS_FLOOR = BigInteger.TEN.pow(16);
+
+    private static final String DRY_RUN = resource("/DryRun.bin");
+
+    private final HttpService rpc;   // null for an account that never needs Anvil's own methods
     private final Web3j web3j;
     private final Web3j sendVia;
     private final Credentials credentials;
@@ -47,18 +66,31 @@ public class Chain {
     private final PollingTransactionReceiptProcessor receipts;
 
     @Autowired
-    public Chain(Web3j web3j, Credentials credentials, WalletProperties props) {
-        this(web3j, credentials, props.chainId(), web3j);
+    public Chain(HttpService rpc, Web3j web3j, Credentials credentials, WalletProperties props) {
+        this(rpc, web3j, credentials, Keys.toChecksumAddress(credentials.getAddress()), props.chainId(), web3j);
     }
 
     /** @param sendVia where signed transactions go; reads, simulation, nonces and receipts use web3j */
     public Chain(Web3j web3j, Credentials credentials, long chainId, Web3j sendVia) {
+        this(null, web3j, credentials, Keys.toChecksumAddress(credentials.getAddress()), chainId, sendVia);
+    }
+
+    private Chain(HttpService rpc, Web3j web3j, Credentials credentials, String wallet, long chainId, Web3j sendVia) {
+        this.rpc = rpc;
         this.web3j = web3j;
         this.sendVia = sendVia;
         this.credentials = credentials;
         this.chainId = chainId;
-        this.wallet = Keys.toChecksumAddress(credentials.getAddress());
+        this.wallet = wallet;
         this.receipts = new PollingTransactionReceiptProcessor(web3j, 500, 240);   // up to 2 min: a fork fetching cold state can be slow to mine
+    }
+
+    /**
+     * The same fork, acting as another address: a visitor's own wallet, whose key never leaves it. Anvil impersonates
+     * the address, so only a fork can run its transactions. Callers must first check that address's signature.
+     */
+    public Chain as(String address) {
+        return address.equalsIgnoreCase(wallet) ? this : new Chain(rpc, web3j, null, Keys.toChecksumAddress(address), chainId, web3j);
     }
 
     public String wallet() {
@@ -71,14 +103,23 @@ public class Chain {
 
     /** eth_call from the wallet; empty when the call reverts. */
     public Optional<List<Type>> call(String to, Function fn) {
-        EthCall r = ethCall(to, FunctionEncoder.encode(fn), BigInteger.ZERO);
+        return call(to, fn, LATEST);
+    }
+
+    /** As {@link #call(String, Function)}, on the state of a given block. */
+    public Optional<List<Type>> call(String to, Function fn, DefaultBlockParameter at) {
+        EthCall r = ethCall(to, FunctionEncoder.encode(fn), BigInteger.ZERO, at);
         if (r.hasError() || r.isReverted() || r.getValue() == null || r.getValue().equals("0x")) return Optional.empty();
         return Optional.of(FunctionReturnDecoder.decode(r.getValue(), fn.getOutputParameters()));
     }
 
     public BigInteger nativeBalance() {
+        return nativeBalance(LATEST);
+    }
+
+    public BigInteger nativeBalance(DefaultBlockParameter at) {
         try {
-            return web3j.ethGetBalance(wallet, LATEST).send().getBalance();
+            return web3j.ethGetBalance(wallet, at).send().getBalance();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -91,7 +132,7 @@ public class Chain {
 
     /** As {@link #simulate(String, String)}, with value wei of native BNB attached. */
     public Optional<String> simulate(String to, String data, BigInteger value) {
-        EthCall sim = ethCall(to, data, value);
+        EthCall sim = ethCall(to, data, value, LATEST);
         if (!sim.hasError() && !sim.isReverted()) return Optional.empty();
         return Optional.of(String.valueOf(sim.hasError() ? sim.getError().getMessage() : sim.getRevertReason()));
     }
@@ -106,6 +147,7 @@ public class Chain {
 
     /** As {@link #send(String, String)}, with value wei of native BNB attached. */
     public TransactionReceipt send(String to, String data, BigInteger value) throws IOException, TransactionException {
+        if (credentials == null) impersonate(value);
         Optional<String> revert = simulate(to, data, value);
         if (revert.isPresent()) throw new TransactionException("simulation reverted: " + revert.get());
         EthEstimateGas gas = web3j.ethEstimateGas(call(to, data, value)).send();
@@ -114,7 +156,9 @@ public class Chain {
         BigInteger gasPrice = web3j.ethGasPrice().send().getGasPrice();
 
         EthSendTransaction sent;
-        synchronized (this) {   // one nonce per transaction: the wallet's swaps and its order approvals share this account
+        if (credentials == null) {
+            sent = web3j.ethSendTransaction(new Transaction(wallet, null, gasPrice, gasLimit, to, value, data)).send();
+        } else synchronized (this) {   // one nonce per transaction: the wallet's swaps and its order approvals share this account
             BigInteger nonce = web3j.ethGetTransactionCount(wallet, DefaultBlockParameterName.PENDING).send().getTransactionCount();
             byte[] signed = TransactionEncoder.signMessage(
                     RawTransaction.createTransaction(nonce, gasPrice, gasLimit, to, value, data), chainId, credentials);
@@ -124,6 +168,60 @@ public class Chain {
         TransactionReceipt receipt = receipts.waitForTransactionReceipt(sent.getTransactionHash());
         if (!receipt.isStatusOK()) throw new TransactionException("transaction " + receipt.getTransactionHash() + " reverted");
         return receipt;
+    }
+
+    /** Unlocks the address, and tops its BNB up to the gas floor beyond the value it sends. Never covers the value itself. */
+    private void impersonate(BigInteger value) {
+        anvil("anvil_impersonateAccount", VoidResponse.class, wallet);
+        BigInteger have = nativeBalance(), need = value.add(GAS_FLOOR);
+        if (have.compareTo(value) >= 0 && have.compareTo(need) < 0) {
+            anvil("anvil_setBalance", VoidResponse.class, wallet, Numeric.toHexStringWithPrefix(need));
+        }
+    }
+
+    /** One of Anvil's own methods; on anything but an Anvil fork it fails, so no caller can change a real chain. */
+    <T extends Response<?>> T anvil(String method, Class<T> type, Object... params) {
+        try {
+            T r = new Request<>(method, List.of(params), rpc, type).send();
+            if (r.hasError()) throw new IllegalStateException(method + " failed (" + r.getError().getMessage() + "): this needs the Anvil fork");
+            return r;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** The mainnet block this fork was taken from: state at that block is what the chain really held. */
+    public long forkBlock() {
+        return anvil("anvil_nodeInfo", NodeInfo.class).getResult().path("forkConfig").path("forkBlockNumber").asLong();
+    }
+
+    static final class NodeInfo extends Response<JsonNode> {}
+
+    /**
+     * Runs calls in order as this account inside one eth_call, with DryRun's code placed at its address for that call
+     * only. Writes nothing and needs no signature. Returns how much tokenOut would arrive, or throws with the revert.
+     */
+    public BigInteger dryRun(List<String> to, List<String> data, BigInteger value, String tokenOut) {
+        var fn = new Function("run", List.of(new DynamicArray<>(Address.class, to.stream().map(Address::new).toList()),
+                new DynamicArray<>(DynamicBytes.class, data.stream().map(d -> new DynamicBytes(Numeric.hexStringToByteArray(d))).toList()),
+                new Uint256(value), new Address(tokenOut)), List.of(new TypeReference<Uint256>() {}));
+        EthCall r;
+        try {
+            r = new Request<>("eth_call", List.of(new Transaction(wallet, null, null, null, wallet, null, FunctionEncoder.encode(fn)),
+                    "latest", Map.of(wallet, Map.of("code", DRY_RUN))), rpc, EthCall.class).send();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        if (r.hasError()) throw new IllegalStateException(r.getError().getMessage());
+        return (BigInteger) FunctionReturnDecoder.decode(r.getValue(), fn.getOutputParameters()).get(0).getValue();
+    }
+
+    private static String resource(String name) {
+        try (var in = Chain.class.getResourceAsStream(name)) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8).strip();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /** The receipt of a sent transaction, or empty if it is not mined yet (or the node can't be reached). */
@@ -166,11 +264,11 @@ public class Chain {
      * from its upstream RPC the first time it is used, and a slow upstream comes back as an internal error, for example
      * "failed to get storage for <oracle pool> at 852: operation timed out". A revert is returned at once.
      */
-    private EthCall ethCall(String to, String data, BigInteger value) {
+    private EthCall ethCall(String to, String data, BigInteger value, DefaultBlockParameter at) {
         for (int attempt = 1; ; attempt++) {
             EthCall r;
             try {
-                r = web3j.ethCall(call(to, data, value), LATEST).send();
+                r = web3j.ethCall(call(to, data, value), at).send();
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }

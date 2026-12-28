@@ -15,9 +15,7 @@ import org.web3j.abi.datatypes.Function;
 import org.web3j.abi.datatypes.generated.Uint256;
 import org.web3j.crypto.Hash;
 import org.web3j.crypto.WalletUtils;
-import org.web3j.protocol.core.Request;
 import org.web3j.protocol.core.methods.response.VoidResponse;
-import org.web3j.protocol.http.HttpService;
 import org.web3j.utils.Numeric;
 
 /**
@@ -28,17 +26,12 @@ import org.web3j.utils.Numeric;
 @Component
 public class Mirror {
 
-    /** 0.01 BNB: the least the wallet keeps, so a copied address with no BNB can still pay for approvals and swaps. */
-    static final BigInteger GAS_FLOOR = BigInteger.TEN.pow(16);
-
     private final Chain chain;
     private final WalletProperties props;
-    private final HttpService rpc;
 
     public Mirror(Chain chain, WalletProperties props) {
         this.chain = chain;
         this.props = props;
-        this.rpc = new HttpService(props.rpcUrl());
     }
 
     /** The wallet's new balances, by symbol. A token whose balance could not be set is reported, not skipped silently. */
@@ -48,11 +41,11 @@ public class Mirror {
         var loaded = new LinkedHashMap<String, String>();
         BigInteger bnb;
         try {
-            bnb = chain.web3j().ethGetBalance(address, LATEST).send().getBalance().max(GAS_FLOOR);
+            bnb = chain.web3j().ethGetBalance(address, LATEST).send().getBalance().max(Chain.GAS_FLOOR);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        anvil("anvil_setBalance", chain.wallet(), Numeric.toHexStringWithPrefix(bnb));
+        chain.anvil("anvil_setBalance", VoidResponse.class, chain.wallet(), Numeric.toHexStringWithPrefix(bnb));
         loaded.put("BNB", new WalletProperties.Token(null, 18).format(bnb));
         props.tokens().forEach((symbol, token) -> {
             BigInteger amount = balanceOf(token.address(), address);
@@ -83,9 +76,9 @@ public class Mirror {
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
-            anvil("anvil_setStorageAt", token, key, value);
+            chain.anvil("anvil_setStorageAt", VoidResponse.class, token, key, value);
             if (balanceOf(token, holder).equals(amount)) return true;
-            anvil("anvil_setStorageAt", token, key, old);
+            chain.anvil("anvil_setStorageAt", VoidResponse.class, token, key, old);
         }
         return false;
     }
@@ -94,17 +87,5 @@ public class Mirror {
         var fn = new Function("balanceOf", List.of(new Address(holder)), List.of(new TypeReference<Uint256>() {}));
         return chain.call(token, fn).map(r -> (BigInteger) r.get(0).getValue())
                 .orElseThrow(() -> new IllegalStateException("balanceOf failed on " + token));
-    }
-
-    /** A cheat method; on anything but an Anvil fork it fails, so this class can't change a real chain. */
-    private void anvil(String method, Object... params) {
-        try {
-            var r = new Request<>(method, List.of(params), rpc, VoidResponse.class).send();
-            if (r.hasError()) {
-                throw new IllegalStateException(method + " failed (" + r.getError().getMessage() + "): loading an address needs the Anvil fork");
-            }
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
     }
 }

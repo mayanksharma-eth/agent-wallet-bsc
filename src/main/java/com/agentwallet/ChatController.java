@@ -1,7 +1,6 @@
 package com.agentwallet;
 
 import com.agentwallet.Store.ChatTurn;
-import com.agentwallet.Store.Trade;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -23,6 +22,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
 import jakarta.servlet.http.HttpServletRequest;
@@ -41,6 +41,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
+import org.web3j.crypto.WalletUtils;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 /**
@@ -106,12 +107,13 @@ public class ChatController {
                 .put("name", name).put("description", description).set("parameters", json.readTree(schema));
     }
 
-    public record ChatRequest(String conversationId, String message) {}
+    /** wallet: the visitor's connected address, or null for the demo wallet. Unproven, so it can only read and draft. */
+    public record ChatRequest(String conversationId, String message, String wallet) {}
 
     /**
      * Streams the turn as Server-Sent Events, so the page can show each stage live: think (a model call), agent (a
      * specialist takes over), tool and tool_done (its tool calls), step (wallet stages from {@link Progress}), then
-     * done {agent, reply, trades} or error. With a conversationId, finished turns are saved and remembered.
+     * done {agent, reply} or error. With a conversationId, finished turns are saved and remembered.
      */
     @PostMapping("/api/chat")
     public ResponseEntity<StreamingResponseBody> chat(@RequestBody ChatRequest req, HttpServletRequest http) {
@@ -119,13 +121,14 @@ public class ChatController {
         if (req.message().length() > MAX_MESSAGE) throw new IllegalArgumentException("message is over " + MAX_MESSAGE + " characters");
         String id = req.conversationId();
         if (id != null && !id.matches("[\\w-]{1,64}")) throw new IllegalArgumentException("conversationId must be 1 to 64 letters, digits, _ or -");
+        if (req.wallet() != null && !WalletUtils.isValidAddress(req.wallet())) throw new IllegalArgumentException("wallet is not an address");
         if (!hasKey) throw new IllegalStateException("no model API key: set GEMINI_API_KEY (free at https://aistudio.google.com/apikey)");
         // the visitor's address: behind Caddy or cloudflared, server.forward-headers-strategy takes it from X-Forwarded-For
         if (!limit.allow(http.getRemoteAddr(), System.currentTimeMillis())) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
                     "this demo allows " + perMinute + " messages a minute per visitor; try again in a minute");
         }
-        StreamingResponseBody body = out -> Progress.listen(step -> send(out, step.event()), () -> turn(id, req.message(), out));
+        StreamingResponseBody body = out -> Progress.listen(step -> send(out, step.event()), () -> turn(id, req.message(), req.wallet(), out));
         return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM).header("Cache-Control", "no-cache").body(body);
     }
 
@@ -135,8 +138,9 @@ public class ChatController {
         return store.chat(conversationId, MEMORY_TURNS);
     }
 
-    private void turn(String conversationId, String message, OutputStream out) {
-        long before = store.trades(1).stream().findFirst().map(Trade::id).orElse(0L);
+    private void turn(String conversationId, String message, String wallet, OutputStream out) {
+        // never empty: Spring AI refuses to run a tool that takes a ToolContext without one
+        var context = new ToolContext(wallet == null ? Map.of("conversation", String.valueOf(conversationId)) : Map.of(WalletTools.WALLET, wallet));
         try {
             List<ChatTurn> past = conversationId == null ? List.of() : store.chat(conversationId, MEMORY_TURNS);
             Agent plain = Agent.pasted(message) ? Agent.RISK : Agent.plain(message);
@@ -157,12 +161,12 @@ public class ChatController {
                         .map(Agent::name).collect(Collectors.joining(" and ")) + (replies.isEmpty() ? ", who acts after you."
                         : ", who already did it and told the user: \"" + replies.getLast() + "\"")
                         + " Do only your own part. Don't mention theirs, or that you can't do it.)";
-                replies.add(work(agent, messages(agent, past, message, note), out));
+                replies.add(work(agent, messages(agent, past, message, note), context, out));
             }
             if (!team.isEmpty()) reply = String.join("\n\n", replies);
             String by = team.isEmpty() ? Agent.COORDINATOR.name() : team.stream().map(Agent::name).collect(Collectors.joining(","));
             if (conversationId != null) store.saveChat(conversationId, new ChatTurn(message, by, reply));
-            send(out, Map.of("type", "done", "agent", by, "reply", reply, "trades", tradesSince(before)));
+            send(out, Map.of("type", "done", "agent", by, "reply", reply));
         } catch (RuntimeException e) {   // nothing is saved: a half-finished turn would confuse the next one
             send(out, Map.of("type", "error", "error",
                     (e instanceof RestClientException ? "model call failed: " : "") + e.getMessage()));
@@ -191,7 +195,7 @@ public class ChatController {
     }
 
     /** One specialist's tool loop, until it answers in words. */
-    private String work(Agent agent, List<JsonNode> messages, OutputStream out) {
+    private String work(Agent agent, List<JsonNode> messages, ToolContext context, OutputStream out) {
         for (int i = 0; i < MAX_MODEL_CALLS; i++) {
             JsonNode reply = think(agent, messages, out);
             messages.add(reply);   // verbatim, thought signatures included
@@ -200,7 +204,7 @@ public class ChatController {
             for (JsonNode call : calls) {
                 String name = call.path("function").path("name").asText();
                 send(out, Map.of("type", "tool", "name", name, "args", parse(call.path("function").path("arguments").asText("{}"))));
-                ObjectNode result = runTool(agent, call);
+                ObjectNode result = runTool(agent, call, context);
                 messages.add(result);
                 send(out, Map.of("type", "tool_done", "name", name, "result", parse(result.path("content").asText())));
             }
@@ -297,24 +301,18 @@ public class ChatController {
     }
 
     /** Runs one tool call, if the tool is one of this agent's. Errors go back to the model as the tool's result, so it can explain them. */
-    private ObjectNode runTool(Agent agent, JsonNode call) {
+    private ObjectNode runTool(Agent agent, JsonNode call, ToolContext context) {
         String name = call.path("function").path("name").asText();
         ToolCallback tool = agent.tools.contains(name) ? tools.get(name) : null;
         String result;
         try {
             result = tool == null
                     ? json.createObjectNode().put("error", agent + " has no tool " + name).toString()
-                    : tool.call(call.path("function").path("arguments").asText("{}"));
+                    : tool.call(call.path("function").path("arguments").asText("{}"), context);
         } catch (RuntimeException e) {
             result = json.createObjectNode().put("error", String.valueOf(e.getMessage())).toString();
         }
         return json.createObjectNode().put("role", "tool").put("tool_call_id", call.path("id").asText()).put("content", result);
-    }
-
-    // ponytail: one shared demo wallet, so a turn's trades are "rows newer than before"; another visitor's
-    // swap in the same moment shows up too. Tag trades with the conversation id if that ever matters.
-    private List<Trade> tradesSince(long id) {
-        return store.trades(20).stream().filter(t -> t.id() > id).toList().reversed();
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

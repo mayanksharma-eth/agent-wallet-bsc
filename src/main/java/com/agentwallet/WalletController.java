@@ -7,8 +7,11 @@ import com.agentwallet.Store.Trade;
 import com.agentwallet.Store.Transfer;
 import com.agentwallet.WalletProperties.Policy;
 import com.agentwallet.WalletService.QuoteView;
+import com.agentwallet.WalletService.Simulation;
+import com.agentwallet.WalletService.Snapshot;
 import com.agentwallet.WalletService.SwapDraft;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.List;
@@ -27,6 +30,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 @RestController
@@ -35,9 +39,10 @@ public class WalletController {
 
     /** minAmountOut (token units) makes it a limit order and overrides slippageBps. */
     public record IntentRequest(String tokenIn, String tokenOut, String amount, Integer slippageBps, String minAmountOut,
-                                Boolean allowPartialFill) {}
+                                Boolean allowPartialFill, String wallet) {}
 
-    public record ExecuteRequest(SwapIntent intent, String signature) {}
+    /** wallet: the address that signed, or null for the demo wallet. The signature must recover to it. */
+    public record ExecuteRequest(SwapIntent intent, String signature, String wallet) {}
 
     private final WalletService wallet;
     private final SignatureGuard guard;
@@ -49,6 +54,7 @@ public class WalletController {
     private final Mirror mirror;
     private final ObjectMapper json;
     private final byte[] ownerToken;
+    private final PerMinuteLimit limit = new PerMinuteLimit(20);   // simulating and executing: a visitor's own wallet needs no password
 
     public WalletController(WalletService wallet, SignatureGuard guard, Store store, Chain chain, WalletProperties props,
                             PolicyEngine policy, Orders orders, Mirror mirror, ObjectMapper json, @Value("${wallet.owner-token:}") String ownerToken) {
@@ -131,8 +137,14 @@ public class WalletController {
     }
 
     @GetMapping("/wallet/balances")
-    public Map<String, String> balances() {
-        return wallet.balances();
+    public Map<String, String> balances(@RequestParam(required = false) String wallet) {
+        return this.wallet.balances(wallet);
+    }
+
+    /** What an address really held on BSC at the block the fork was taken from. Reads the address only. */
+    @GetMapping("/wallet/snapshot")
+    public Snapshot snapshot(@RequestParam String wallet) {
+        return this.wallet.snapshot(wallet);
     }
 
     @GetMapping("/wallet/transfers")
@@ -149,7 +161,7 @@ public class WalletController {
     @PostMapping("/intents")
     public SwapDraft draft(@RequestBody IntentRequest r) {
         return wallet.draftIntent(r.tokenIn(), r.tokenOut(), r.amount(), r.slippageBps() == null ? 50 : r.slippageBps(),
-                r.minAmountOut(), Boolean.TRUE.equals(r.allowPartialFill()));
+                r.minAmountOut(), Boolean.TRUE.equals(r.allowPartialFill()), r.wallet());
     }
 
     /** The user's signature on a swap draft they have read. Not an agent tool. Needs X-Owner-Token when OWNER_TOKEN is set. */
@@ -159,20 +171,36 @@ public class WalletController {
         return ResponseEntity.ok(wallet.sign(id));
     }
 
+    /** Dry-runs a draft without signing it: what would arrive, and every reason the wallet would refuse it. Changes nothing. */
+    @PostMapping("/intents/{id}/simulate")
+    public Simulation simulate(@PathVariable String id, HttpServletRequest http) {
+        slowDown(http);
+        return wallet.simulate(id);
+    }
+
     @PostMapping("/intents/execute")
-    public Trade execute(@RequestBody ExecuteRequest r) {
+    public Trade execute(@RequestBody ExecuteRequest r, HttpServletRequest http) {
         if (r.intent() == null || r.signature() == null) throw new IllegalArgumentException("intent and signature are required");
-        return wallet.execute(r.intent(), r.signature());
+        slowDown(http);
+        return wallet.execute(r.intent(), r.signature(), r.wallet());
+    }
+
+    private void slowDown(HttpServletRequest http) {
+        if (!limit.allow(http.getRemoteAddr(), System.currentTimeMillis())) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "too many swaps and simulations from here; try again in a minute");
+        }
     }
 
     /** The same, streamed as Server-Sent Events (?live), so the page draws each check as it runs. The last event holds the trade. */
     @PostMapping(value = "/intents/execute", params = "live")
-    public ResponseEntity<StreamingResponseBody> executeLive(@RequestBody ExecuteRequest r) {
+    public ResponseEntity<StreamingResponseBody> executeLive(@RequestBody ExecuteRequest r, HttpServletRequest http) {
         if (r.intent() == null || r.signature() == null) throw new IllegalArgumentException("intent and signature are required");
+        slowDown(http);
+        wallet.account(r.wallet());   // refuses a malformed address before the stream starts
         String tool = SwapIntent.NATIVE.equalsIgnoreCase(r.intent().tokenIn()) ? "wrap_bnb" : "swap";
         StreamingResponseBody body = out -> Progress.listen(step -> ChatController.sse(json, out, step.event()), () -> {
             try {
-                ChatController.sse(json, out, Map.of("type", "tool_done", "name", tool, "result", wallet.execute(r.intent(), r.signature())));
+                ChatController.sse(json, out, Map.of("type", "tool_done", "name", tool, "result", wallet.execute(r.intent(), r.signature(), r.wallet())));
             } catch (RuntimeException e) {
                 ChatController.sse(json, out, Map.of("type", "error", "error", String.valueOf(e.getMessage())));
             }
@@ -181,8 +209,8 @@ public class WalletController {
     }
 
     @GetMapping("/trades")
-    public List<Trade> trades(@RequestParam(defaultValue = "20") int limit) {
-        return store.trades(limit);
+    public List<Trade> trades(@RequestParam(defaultValue = "20") int limit, @RequestParam(required = false) String wallet) {
+        return store.trades(this.wallet.account(wallet).wallet(), limit);
     }
 
     @PostMapping("/signatures/check")
@@ -193,6 +221,11 @@ public class WalletController {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, String>> badRequest(IllegalArgumentException e) {
         return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Map<String, String>> status(ResponseStatusException e) {
+        return ResponseEntity.status(e.getStatusCode()).body(Map.of("error", String.valueOf(e.getReason())));
     }
 
     @ExceptionHandler(IllegalStateException.class)

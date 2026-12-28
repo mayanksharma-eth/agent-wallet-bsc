@@ -441,7 +441,17 @@ Chats are saved in the wallet's H2 database for a week, under a random id the br
 
 The Policy panel on the page edits the live policy: the routing mode, the max slippage and each token's per-trade cap, including the most BNB one wrap may take. A change applies to the next swap and lasts until the app restarts; `wallet.policy` in `application.yml` sets the starting values. The agent cannot change it: it has no tool for that, and the endpoint is only on the REST side. With `OWNER_TOKEN` set, as on the public demo server, the panel also asks for the owner password.
 
-**Load an address.** To try the wallet on a real portfolio with nothing at risk, paste any BSC address under the balances and press **Load its balances**. The demo wallet's BNB and each listed token are set to that address's balances on the fork. The agents, the policy and your signature then work on them like any other balance. Only the address is read: the page never connects to a real wallet or asks one to sign, since signing with a real wallet on a demo site is the habit drainers rely on. [`Mirror`](src/main/java/com/agentwallet/Mirror.java) sets the BNB with `anvil_setBalance`, keeping at least 0.01 BNB for gas. It sets each token with `anvil_setStorageAt` at the token's Solidity balance mapping, which it finds by writing slots 0 to 19 and reading `balanceOf` back, restoring each wrong slot at once. `anvil_dealERC20` would find any layout, but the Anvil in Foundry 1.0 nightly doesn't have it. All five listed tokens are found; a token stored any other way, such as a Vyper or ERC-7201 token, comes back as `not loaded` instead of failing silently. These methods exist only on Anvil, so on a real chain the endpoint fails. Loading is owner-only because every visitor shares the demo wallet, and the keeper's next re-fork undoes it.
+**Load an address.** To try the wallet on a real portfolio with nothing at risk, paste any BSC address under the balances and press **Load its balances**. The demo wallet's BNB and each listed token are set to that address's balances on the fork. The agents, the policy and your signature then work on them like any other balance. Only the address is read. [`Mirror`](src/main/java/com/agentwallet/Mirror.java) sets the BNB with `anvil_setBalance`, keeping at least 0.01 BNB for gas. It sets each token with `anvil_setStorageAt` at the token's Solidity balance mapping, which it finds by writing slots 0 to 19 and reading `balanceOf` back, restoring each wrong slot at once. `anvil_dealERC20` would find any layout, but the Anvil in Foundry 1.0 nightly doesn't have it. All five listed tokens are found; a token stored any other way, such as a Vyper or ERC-7201 token, comes back as `not loaded` instead of failing silently. These methods exist only on Anvil, so on a real chain the endpoint fails. Loading is owner-only because every visitor shares the demo wallet, and the keeper's next re-fork undoes it.
+
+**Your own wallet.** Press **Connect wallet** (any browser wallet that announces itself by EIP-6963, or `window.ethereum`) to trade as your own address on the fork. The page switches between it and the demo wallet.
+
+- **Snapshot.** The fork already holds your real balances. The page shows them twice: *On BSC* is what you held at the fork's block, and *Fork* is what you hold after the swaps you made here.
+- **Simulate.** The agent drafts for your address, and **Simulate** on the card dry-runs that draft as your wallet: the policy, the exact approvals and every leg in one `eth_call`, with [`DryRun`](contracts/src/DryRun.sol)'s code placed at your address for that call only. Nothing is signed or written.
+- **Sign.** **Sign swap** opens your wallet with the `SwapIntent` (`eth_signTypedData_v4`). The server checks that the signature recovers to your address, runs the same pipeline as for the demo wallet, and has Anvil impersonate you to send the transactions.
+- **What it can't do.** The domain is chain 31337, so the signature is worthless on BSC mainnet, and the page never asks for a transaction or an approval. Wallets sign only for a network they know, so the page adds the fork as one, through `/rpc`: a read-only proxy, since Anvil itself must never be public.
+- **Limits.** The owner's policy caps apply. Limit and stop-loss orders need the demo wallet. An account with under 0.01 BNB is topped up to that on the fork, for gas. The keeper's re-fork takes a new snapshot and undoes your trades.
+
+**Waitlist.** **Join waitlist** adds the address to Resend's contacts and mails a confirmation from `mandate.fund`, once per address. It needs `API_KEY_RESEND` in `.env`; without it the form says it is not configured.
 
 1. Get a free API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and put it in a `.env` file in the project folder (gitignored):
 
@@ -503,12 +513,14 @@ A swap that is in flight when the keeper resets the fork fails, and trade histor
 | GET | `/api/wallet` | Address, chain id, policy, DEXes |
 | PUT | `/api/wallet/policy` `{maxSlippageBps, perTradeCap, routing}` | Replace the live policy until restart (owner's control, not an agent tool). Needs the `X-Owner-Token` header when `OWNER_TOKEN` is set |
 | POST | `/api/wallet/load?address=0x…` | Fork only: set the demo wallet's BNB (at least 0.01) and listed tokens to that address's balances, and return them. Reads the address, never asks for its key or a signature. Owner's control, not an agent tool; needs `X-Owner-Token` when `OWNER_TOKEN` is set |
-| GET | `/api/wallet/balances` | BNB and allowlisted token balances |
+| GET | `/api/wallet/balances?wallet=0x…` | BNB and allowlisted token balances on the fork; without `wallet`, the demo wallet's |
+| GET | `/api/wallet/snapshot?wallet=0x…` | What that address held on BSC at the block the fork was taken from |
 | GET | `/api/wallet/transfers` | Indexed ERC-20 transfers to and from the wallet |
 | GET | `/api/quote?tokenIn=WBNB&tokenOut=USDT&amount=1` | Every pool's quote, plus the plan the routing mode picks |
-| POST | `/api/intents` `{tokenIn, tokenOut, amount, slippageBps, minAmountOut?, allowPartialFill?}` | Draft a SwapIntent: unsigned, nothing executed. Its `id` is the nonce. `minAmountOut` makes it a limit order. `tokenIn` `BNB` with `tokenOut` `WBNB` drafts a wrap |
+| POST | `/api/intents` `{tokenIn, tokenOut, amount, slippageBps, minAmountOut?, allowPartialFill?}` | Draft a SwapIntent: unsigned, nothing executed. Its `id` is the nonce. `minAmountOut` makes it a limit order. `wallet` drafts for that address, which must sign it itself. `tokenIn` `BNB` with `tokenOut` `WBNB` drafts a wrap |
 | POST | `/api/intents/{id}/sign` | The user's signature on a draft they have read: returns `{intent, signature}`, executes nothing. Once per draft, within its 5 minutes. Needs `X-Owner-Token` when `OWNER_TOKEN` is set |
-| POST | `/api/intents/execute` `{intent, signature}` | Run the checks above, then swap. With `?live`, the same as Server-Sent Events: each stage, then the trade |
+| POST | `/api/intents/{id}/simulate` | Dry-run a draft unsigned: what would arrive, and every reason the wallet would refuse it. Changes nothing. 20 a minute per visitor, shared with execute |
+| POST | `/api/intents/execute` `{intent, signature, wallet?}` | Run the checks above, then swap. With `?live`, the same as Server-Sent Events: each stage, then the trade |
 | GET | `/api/trades` | Audit log: FILLED, PARTIAL, BLOCKED and FAILED attempts |
 | POST | `/api/signatures/check` (raw EIP-712 JSON) | `LOW` / `MEDIUM` / `HIGH` with reasons |
 | POST | `/api/orders` `{orderType, tokenIn, tokenOut, amount, priceToken, direction, triggerPrice \| triggerChangePercent, slippageBps?, expiresInHours?}` | Draft a LIMIT or STOP_LOSS order and return its summary (nothing is signed). Selling a token when its own price drops must be a STOP_LOSS |
@@ -516,7 +528,9 @@ A swap that is in flight when the keeper resets the fork fails, and trade histor
 | POST | `/api/orders/{id}/cancel` | Discard a draft, or invalidate a signed order's Permit2 nonce on-chain. Same header rule |
 | GET | `/api/orders` | Orders, newest first, with status, summary, fill transaction and reasons |
 | GET | `/api/orders/oracles` | Each allowlisted oracle pool with its pair and current TWAP over both windows, read through the order contract as a draft reads it |
-| POST | `/api/chat` `{conversationId, message}` | Chat demo: streams the turn as Server-Sent Events (`think`, `agent`, `tool`, `step`, `tool_done`, then `done` with the reply and swap attempts, or `error`) |
+| POST | `/api/waitlist` `{email}` | Join the waitlist. Answers the same whether or not the address was already on it. 3 a minute per visitor |
+| POST | `/rpc` | JSON-RPC, read methods only: lets a browser wallet add the fork as a network |
+| POST | `/api/chat` `{conversationId, message, wallet?}` | Chat demo: streams the turn as Server-Sent Events (`think`, `agent`, `tool`, `step`, `tool_done`, then `done` with the reply, or `error`) |
 | GET | `/api/chat/{conversationId}` | A saved chat's last 20 turns: `message`, `agent`, `reply` |
 
 Large integers in an intent are JSON strings, so no client rounds them through a double.
@@ -584,7 +598,7 @@ Not added: BiSwap, ApeSwap, MDEX and THENA. The BiSwap, ApeSwap and MDEX routers
 ## Tests
 
 ```bash
-mvn -B test   # 25 tests, no Spring context, no network
+mvn -B test   # 47 tests, no Spring context, no network
 ```
 
 - **`IntentSignerTest`:** sign→recover roundtrip; a fixed vector from Foundry's `cast wallet sign --data`, which is an independent EIP-712 implementation; and each of the seven fields tampered, each recovering a different address.
@@ -593,6 +607,8 @@ mvn -B test   # 25 tests, no Spring context, no network
 - **`ChainTest`:** an `eth_call` the node itself fails on, such as Anvil timing out on the upstream RPC, is asked again; a revert is not.
 - **`SignatureGuardTest`:** [`demo/permit2-drainer.json`](demo/permit2-drainer.json) is HIGH, and an AgentWallet SwapIntent is LOW.
 - **`DexesTest`:** two-hop calldata (CAKE → WBNB → USDT) against `cast calldata` for PancakeSwap V2, PancakeSwap V3's `exactInput` and Uniswap's SwapRouter02 `multicall`.
+- **`SwapDraftTest`:** a draft carries no signature and is signed once; the server never signs a connected wallet's draft, and only that wallet's own signature runs its swap.
+- **`WaitlistControllerTest`:** one contact and one email per address, a failed sign-up can be retried, and bad addresses never reach Resend.
 - **`SolverTest`:** two constant-product pools on different DEXes. A 0.1 WBNB trade stays in one pool because a split doesn't pay for its extra leg. 100 WBNB splits 50/50 with every wei routed, and `best` mode never splits. A limit price fills only the parts that pay it (40 of 100 WBNB), and a limit above every price fills nothing.
 
 - **`ChatControllerTest`:** against a local stand-in for the model API. Each agent is offered only its own tools and refused another's; pasted JSON goes straight to Risk and stays out of the other agents' memory; a chat is remembered by its id and a failed turn is not. An overloaded, out-of-quota or retired model hands over to the next.
@@ -615,7 +631,7 @@ cd contracts && forge test --fork-url http://127.0.0.1:8545 -j 1
 ## Known limits
 
 - **Fork only.** The key is Anvil account #0, in plain config. There is no KMS, HSM or key rotation, and it has not been run on mainnet.
-- **One key does two jobs.** It signs intents, on the user's click, and sends transactions. The click is the approval: the server holds the key, guarded by `OWNER_TOKEN` on the public demo. In production the user would sign in their own wallet (`eth_signTypedData_v4`), and the server could not sign at all.
+- **One key does two jobs.** It signs intents, on the user's click, and sends transactions. The click is the approval: the server holds the key, guarded by `OWNER_TOKEN` on the public demo. A connected wallet signs its own swaps, but the server still sends them, by impersonation, which only a fork allows. In production the user's signature would have to authorise a contract, as orders do.
 - **A split is several transactions, not one atomic swap.** Every leg is simulated before any is sent, but a leg can still fail after an earlier one filled. The trade is then `PARTIAL`, even for an all-or-nothing intent. An atomic split needs a router contract of its own.
 - **At most two hops, on one DEX.** Each leg is one pool, or two pools of the same DEX through WBNB or USDT (hard-coded hubs). A path can't change DEX halfway, and limit and stop-loss orders fill through single pools only: `MandateOrders` takes (router, fee) legs, and a path would need a new contract at a new address, which would orphan signed orders. The hop's fee tiers are picked hop by hop, not over every pair of tiers. There's no PancakeSwap StableSwap or Infinity, no Uniswap V4 and no aggregator API.
 - **Splits and partial fills work in tenths of the amount,** and the leg cost is a flat 3 bps per extra leg, not a gas estimate.
@@ -629,7 +645,7 @@ cd contracts && forge test --fork-url http://127.0.0.1:8545 -j 1
 - **A failed swap still burns its nonce.** This is deliberate (fail closed): the agent drafts a new intent, and the user signs that.
 - **SignatureGuard knows only the Permit / Permit2 family and its own intents.** Any other typed data is MEDIUM ("unrecognised"). It does not decode `personal_sign`, Seaport orders or `setApprovalForAll` transactions.
 - **The transfer indexer's cursor is in memory and starts at the chain head on boot.** Transfers made while the service is down are not backfilled, and native BNB transfers are not indexed.
-- **One wallet, and sends are serialised by a single lock.**
+- **Swaps are serialised per wallet,** so two visitors don't wait for each other, but they share one fork and its prices.
 - **No authentication on REST, MCP or chat.** Only policy changes, signing swaps and orders, and loading an address can be locked, with `OWNER_TOKEN`. The server binds to `127.0.0.1`. `demo/chat-demo.sh` and the public demo server deliberately open it to the internet: fork only, test funds, and anyone with the link can have the agent draft swaps and orders on the demo wallet and use your free-tier model quota, within the per-visitor chat limit.
 - **The chat demo shares one wallet.** Everyone with the link sees the same balances and trades, and can edit the live policy unless `OWNER_TOKEN` is set. Loading an address replaces the balances for everyone until the next re-fork, and the load doesn't appear under transfers, since it writes balances rather than moving tokens. Chats go to Google under the Gemini free-tier terms, and its rate limits apply, counted per model. In December 2026 `gemini-3.5-flash-lite` allowed 15 calls a minute and `gemini-3-flash-preview` only 20 a day. A message takes about 3 calls (one to pick the agent, two for the agent), or 2 when it is one plain request. When one model runs out, the next in `chat.models` takes over; when all have, visitors are asked to try again in a minute.
 

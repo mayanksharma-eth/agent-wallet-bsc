@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS trades (
 ALTER TABLE trades ALTER COLUMN route SET DATA TYPE VARCHAR(400);
 ALTER TABLE trades ALTER COLUMN tx_hash SET DATA TYPE VARCHAR(1000);
 
+-- Whose swap it was. Rows from before visitors could use their own wallet are all the demo wallet's (Anvil account #0).
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS wallet VARCHAR(42) DEFAULT '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266' NOT NULL;
+
 CREATE TABLE IF NOT EXISTS transfers (
   tx_hash      VARCHAR(66) NOT NULL,
   log_index    INT         NOT NULL,
@@ -71,3 +74,9 @@ CREATE TABLE IF NOT EXISTS chat_turns (
   reply           VARCHAR NOT NULL
 );
 CREATE INDEX IF NOT EXISTS chat_turns_by_conversation ON chat_turns (conversation_id, id);
+
+-- Waitlist sign-ups. Resend holds the contact list; this makes sure one address is only ever mailed once.
+CREATE TABLE IF NOT EXISTS waitlist (
+  email     VARCHAR(254) PRIMARY KEY,
+  joined_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);

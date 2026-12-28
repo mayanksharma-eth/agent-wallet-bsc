@@ -15,7 +15,7 @@ public class Store {
 
     public record Trade(Long id, Instant createdAt, String status, String tokenIn, String tokenOut, String amountIn,
                         String route, String quotedOut, String minAmountOut, String realizedOut, String nonce,
-                        String txHash, String reasons) {}
+                        String txHash, String reasons, String wallet) {}
 
     public record Transfer(String txHash, int logIndex, long blockNumber, String token, String fromAddr,
                            String toAddr, String amount) {}
@@ -61,16 +61,17 @@ public class Store {
         var keys = new GeneratedKeyHolder();
         jdbc.sql("""
                 INSERT INTO trades (created_at, status, token_in, token_out, amount_in, route, quoted_out,
-                                    min_amount_out, realized_out, nonce, tx_hash, reasons)
+                                    min_amount_out, realized_out, nonce, tx_hash, reasons, wallet)
                 VALUES (:createdAt, :status, :tokenIn, :tokenOut, :amountIn, :route, :quotedOut,
-                        :minAmountOut, :realizedOut, :nonce, :txHash, :reasons)""")
+                        :minAmountOut, :realizedOut, :nonce, :txHash, :reasons, :wallet)""")
                 .paramSource(t).update(keys, "id");
         return new Trade(keys.getKey().longValue(), t.createdAt(), t.status(), t.tokenIn(), t.tokenOut(), t.amountIn(),
-                t.route(), t.quotedOut(), t.minAmountOut(), t.realizedOut(), t.nonce(), t.txHash(), t.reasons());
+                t.route(), t.quotedOut(), t.minAmountOut(), t.realizedOut(), t.nonce(), t.txHash(), t.reasons(), t.wallet());
     }
 
-    public List<Trade> trades(int limit) {
-        return jdbc.sql("SELECT * FROM trades ORDER BY id DESC LIMIT ?").param(limit).query(Trade.class).list();
+    /** One wallet's attempts, newest first. */
+    public List<Trade> trades(String wallet, int limit) {
+        return jdbc.sql("SELECT * FROM trades WHERE wallet = ? ORDER BY id DESC LIMIT ?").params(wallet, limit).query(Trade.class).list();
     }
 
     /** The last turns of a chat, oldest first. */
@@ -84,6 +85,20 @@ public class Store {
         jdbc.sql("DELETE FROM chat_turns WHERE created_at < ?").param(Instant.now().minus(Duration.ofDays(7))).update();
         jdbc.sql("INSERT INTO chat_turns (conversation_id, created_at, message, agent, reply) VALUES (?, ?, ?, ?, ?)")
                 .params(conversationId, Instant.now(), t.message(), t.agent(), t.reply()).update();
+    }
+
+    /** False if the address is already on the list; the primary key makes this atomic. */
+    public boolean joinWaitlist(String email) {
+        try {
+            jdbc.sql("INSERT INTO waitlist (email) VALUES (?)").param(email).update();
+            return true;
+        } catch (DuplicateKeyException e) {
+            return false;
+        }
+    }
+
+    public void leaveWaitlist(String email) {
+        jdbc.sql("DELETE FROM waitlist WHERE email = ?").param(email).update();
     }
 
     public long insertDraft(Order o) {

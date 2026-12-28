@@ -25,6 +25,9 @@ import org.web3j.abi.datatypes.Address;
 import org.web3j.abi.datatypes.Function;
 import org.web3j.abi.datatypes.generated.Uint256;
 import org.web3j.crypto.Hash;
+import org.web3j.crypto.WalletUtils;
+import org.web3j.protocol.core.DefaultBlockParameter;
+import org.web3j.protocol.core.DefaultBlockParameterName;
 import org.web3j.protocol.core.methods.response.Log;
 import org.web3j.protocol.core.methods.response.TransactionReceipt;
 import org.web3j.protocol.exceptions.TransactionException;
@@ -39,6 +42,7 @@ public class WalletService {
 
     static final String TRANSFER_TOPIC = Hash.sha3String("Transfer(address,address,uint256)");
     private static final String DEPOSIT_TOPIC = Hash.sha3String("Deposit(address,uint256)");   // WBNB.deposit: BNB wrapped for dst
+    private static final String DEPOSIT = FunctionEncoder.encode(new Function("deposit", List.of(), List.of()));
     private static final BigInteger BPS = BigInteger.valueOf(10_000);
     private static final long INTENT_TTL_SECONDS = 300;
     private static final Token BNB = new Token("native", 18);
@@ -51,10 +55,17 @@ public class WalletService {
 
     /**
      * A swap or wrap as the agent drafts it: the intent to be signed, unsigned, and the same fields for people. The id is
-     * the intent's random nonce, so a stale card can never name another draft.
+     * the intent's random nonce, so a stale card can never name another draft. wallet: whose signature it needs.
      */
     public record SwapDraft(String id, String tokenIn, String tokenOut, String amountIn, String minOut, String quotedOut,
-                            String route, String slippage, boolean partial, long deadline, String domain, SwapIntent intent) {}
+                            String route, String slippage, boolean partial, long deadline, String domain, SwapIntent intent,
+                            String wallet) {}
+
+    /** What a draft would do if signed now. received is null when it would revert; reasons is empty when it would go through. */
+    public record Simulation(String received, String tokenOut, String minOut, String route, List<String> reasons) {}
+
+    /** What an address really held on BSC at the block this fork was taken from. */
+    public record Snapshot(long block, Map<String, String> balances) {}
 
     private final WalletProperties props;
     private final Chain chain;
@@ -65,6 +76,9 @@ public class WalletService {
     private final SecureRandom random = new SecureRandom();
     // ponytail: drafts live in memory and die with the app; each expires 5 minutes after it is drafted anyway
     private final Map<String, SwapDraft> drafts = new ConcurrentHashMap<>();
+    // ponytail: one small entry per wallet that ever signed, never pruned; fine for a demo that restarts
+    private final Map<String, Object> locks = new ConcurrentHashMap<>();
+    private final Map<String, Snapshot> snapshots = new ConcurrentHashMap<>();
 
     public WalletService(WalletProperties props, Chain chain, Dexes dexes, IntentSigner signer,
                          PolicyEngine policy, Store store) {
@@ -74,6 +88,13 @@ public class WalletService {
         this.signer = signer;
         this.policy = policy;
         this.store = store;
+    }
+
+    /** The demo wallet for null or blank, else this address on the same fork. Naming an address proves nothing: only a signature does. */
+    Chain account(String address) {
+        if (address == null || address.isBlank()) return chain;
+        if (!WalletUtils.isValidAddress(address)) throw new IllegalArgumentException("not an address: " + address);
+        return chain.as(address);
     }
 
     public QuoteView quote(String tokenIn, String tokenOut, String amount) {
@@ -90,10 +111,12 @@ public class WalletService {
      * Builds a SwapIntent from the live winning plan, unsigned: the agent's whole part in a swap. Nothing is signed and
      * nothing moves until the user signs it ({@link #sign}).
      * @param limit minAmountOut in tokenOut units, or null to take the plan's output less slippageBps
+     * @param wallet the address that will sign it, or null for the demo wallet
      */
     public SwapDraft draftIntent(String tokenIn, String tokenOut, String amount, int slippageBps, String limit,
-                                 boolean allowPartialFill) {
-        if ("BNB".equalsIgnoreCase(tokenIn) || SwapIntent.NATIVE.equalsIgnoreCase(tokenIn)) return draftWrap(tokenOut, amount);
+                                 boolean allowPartialFill, String wallet) {
+        String owner = wallet == null || wallet.isBlank() ? null : account(wallet).wallet();
+        if ("BNB".equalsIgnoreCase(tokenIn) || SwapIntent.NATIVE.equalsIgnoreCase(tokenIn)) return draftWrap(tokenOut, amount, owner);
         if (slippageBps < 0 || slippageBps > 10_000) throw new IllegalArgumentException("slippageBps must be 0..10000");
         Token in = require(tokenIn), out = require(tokenOut);
         BigInteger amountIn = in.toRaw(amount);
@@ -106,11 +129,11 @@ public class WalletService {
                 Instant.now().getEpochSecond() + INTENT_TTL_SECONDS, allowPartialFill);
         String symbolOut = props.symbol(out.address());
         return keep(intent, best.describe(), out.format(best.amountOut()) + " " + symbolOut,
-                limit != null ? "limit " + price(in, out, amountIn, minOut) + " " + symbolOut : slippageBps / 100.0 + "%");
+                limit != null ? "limit " + price(in, out, amountIn, minOut) + " " + symbolOut : slippageBps / 100.0 + "%", owner);
     }
 
     /** Native BNB into WBNB: no quote, no solver, no approval. minAmountOut is the amount itself, 1 WBNB per BNB. */
-    private SwapDraft draftWrap(String tokenOut, String amount) {
+    private SwapDraft draftWrap(String tokenOut, String amount, String owner) {
         Token wbnb = require("WBNB");
         if (!wbnb.address().equalsIgnoreCase(props.token(tokenOut) == null ? "" : props.token(tokenOut).address())) {
             throw new IllegalArgumentException("native BNB can only be wrapped into WBNB, not swapped for " + tokenOut);
@@ -118,16 +141,16 @@ public class WalletService {
         BigInteger amountIn = BNB.toRaw(amount);
         var intent = new SwapIntent(SwapIntent.NATIVE, wbnb.address(), amountIn, amountIn, new BigInteger(64, random),
                 Instant.now().getEpochSecond() + INTENT_TTL_SECONDS, false);
-        return keep(intent, "WBNB.deposit", wbnb.format(amountIn) + " WBNB", "0%");
+        return keep(intent, "WBNB.deposit", wbnb.format(amountIn) + " WBNB", "0%", owner);
     }
 
-    private SwapDraft keep(SwapIntent intent, String route, String quotedOut, String slippage) {
+    private SwapDraft keep(SwapIntent intent, String route, String quotedOut, String slippage, String owner) {
         boolean wrap = SwapIntent.NATIVE.equalsIgnoreCase(intent.tokenIn());
         Token in = wrap ? BNB : props.token(intent.tokenIn()), out = props.token(intent.tokenOut());
         String symbolOut = props.symbol(intent.tokenOut());
         var d = new SwapDraft(intent.nonce().toString(), wrap ? "BNB" : props.symbol(intent.tokenIn()), symbolOut,
                 in.format(intent.amountIn()), out.format(intent.minAmountOut()) + " " + symbolOut, quotedOut, route, slippage,
-                intent.allowPartialFill(), intent.deadline(), "AgentWallet · v1 · chainId " + props.chainId(), intent);
+                intent.allowPartialFill(), intent.deadline(), "AgentWallet · v1 · chainId " + props.chainId(), intent, owner);
         long now = Instant.now().getEpochSecond();
         drafts.values().removeIf(old -> old.deadline() <= now);
         drafts.put(d.id(), d);
@@ -142,7 +165,9 @@ public class WalletService {
      * A draft is signed once: it is gone afterwards, so a second click can't sign it again. Does not execute.
      */
     public SignedIntent sign(String id) {
-        SwapDraft d = drafts.remove(id);
+        SwapDraft d = drafts.get(id);
+        if (d != null && d.wallet() != null) throw new IllegalArgumentException("swap draft " + id + " belongs to " + d.wallet() + ": only that wallet can sign it");
+        d = drafts.remove(id);
         if (d == null) throw new IllegalArgumentException("no unsigned swap draft " + id + ": it was signed already or expired; ask the agent for a new one");
         if (d.deadline() <= Instant.now().getEpochSecond()) {
             throw new IllegalArgumentException("swap draft " + id + " expired before it was signed; ask the agent for a new one");
@@ -150,22 +175,93 @@ public class WalletService {
         return new SignedIntent(d.intent(), signer.sign(d.intent()), d.route(), d.quotedOut());
     }
 
-    // ponytail: one global lock serialises sends from the single wallet (tx nonces); per-wallet queues if there are many wallets
-    public synchronized Trade execute(SwapIntent intent, String signature) {
+    /**
+     * Dry-runs a draft as its own wallet: the same quotes, policy checks, plan and calldata as {@link #execute}, with the
+     * exact approvals and every leg in one eth_call. Read-only and unsigned, so anyone may run it, any number of times.
+     */
+    public Simulation simulate(String id) {
+        SwapDraft d = drafts.get(id);
+        if (d == null) throw new IllegalArgumentException("no unsigned swap draft " + id + ": it was signed already or expired; ask the agent for a new one");
+        SwapIntent intent = d.intent();
+        Chain me = account(d.wallet());
+        long now = Instant.now().getEpochSecond();
+        boolean used = store.nonceUsed(intent.nonce());
+        var to = new ArrayList<String>();
+        var data = new ArrayList<String>();
+        BigInteger value = BigInteger.ZERO;
+        String route = d.route();
+        List<String> reasons;
+        Token out = props.token(intent.tokenOut());
+        if (SwapIntent.NATIVE.equalsIgnoreCase(intent.tokenIn())) {
+            reasons = new ArrayList<>(policy.check(intent, intent.amountIn(), now, used));
+            value = intent.amountIn();
+            to.add(intent.tokenOut());
+            data.add(DEPOSIT);
+        } else {
+            Token in = props.token(intent.tokenIn());
+            BigInteger held = erc20(intent.tokenIn(), "balanceOf", new Address(me.wallet()));
+            if (held.compareTo(intent.amountIn()) < 0) {   // else the router reverts with a bare "STF"
+                return new Simulation(null, d.tokenOut(), d.minOut(), route, List.of("the wallet holds only " + in.format(held) + " " + d.tokenIn()));
+            }
+            Solver solver = solver(in, out, intent.amountIn());
+            Plan plan = Solver.winner(solver.bids(routing(), null)).orElseThrow(this::noRoute);
+            reasons = new ArrayList<>(policy.check(intent, plan.amountOut(), now, used));
+            boolean partial = plan.amountOut().compareTo(intent.minAmountOut()) < 0;
+            if (partial) {
+                Optional<Plan> part = intent.allowPartialFill() ? Solver.winner(solver.bids(routing(), intent.minAmountOut())) : Optional.empty();
+                if (part.isEmpty()) {
+                    reasons.add("the best fill now pays " + out.format(plan.amountOut()) + ", below the minimum of " + d.minOut());
+                    return new Simulation(null, d.tokenOut(), d.minOut(), plan.describe(), reasons);
+                }
+                plan = part.get();
+            }
+            route = plan.describe();
+            totals(plan).forEach((router, amount) -> {
+                to.add(intent.tokenIn());
+                data.add(approve(router, amount));
+            });
+            for (Leg l : plan.legs()) {
+                to.add(l.route().router());
+                data.add(dexes.swapCalldata(l.route(), intent.tokenIn(), intent.tokenOut(), l.amountIn(), legMin(intent, plan, l, partial),
+                        intent.deadline(), me.wallet()));
+            }
+        }
+        try {
+            BigInteger got = me.dryRun(to, data, value, intent.tokenOut());
+            return new Simulation(out.format(got), d.tokenOut(), d.minOut(), route, reasons);
+        } catch (IllegalStateException e) {
+            reasons.add("it would revert: " + e.getMessage());
+            return new Simulation(null, d.tokenOut(), d.minOut(), route, reasons);
+        }
+    }
+
+    /**
+     * Runs a signed intent as the wallet that signed it.
+     * @param wallet the address that says it signed, or null for the demo wallet; the signature must recover to it
+     */
+    public Trade execute(SwapIntent intent, String signature, String wallet) {
+        Chain me = account(wallet);
+        // one swap at a time per wallet: they share its transaction nonces and allowances
+        synchronized (locks.computeIfAbsent(me.wallet(), k -> new Object())) {
+            return execute(intent, signature, me);
+        }
+    }
+
+    private Trade execute(SwapIntent intent, String signature, Chain me) {
         try {
             String recovered = signer.recover(intent, signature);
-            if (!recovered.equalsIgnoreCase(chain.wallet())) {
+            if (!recovered.equalsIgnoreCase(me.wallet())) {
                 Progress.fail("signature", "Recovered " + recovered + ", not the wallet: a field changed after signing");
-                return record(intent, "BLOCKED", null, null, null, "signature does not match this intent: recovered "
-                        + recovered + ", expected " + chain.wallet() + " (a field was changed after signing, or another key signed it)");
+                return record(me, intent, "BLOCKED", null, null, null, "signature does not match this intent: recovered "
+                        + recovered + ", expected " + me.wallet() + " (a field was changed after signing, or another key signed it)");
             }
             Progress.ok("signature", "ecrecover gives the wallet's own address", Map.of("signer", recovered));
         } catch (SignatureException | RuntimeException e) {
             Progress.fail("signature", "Malformed signature");
-            return record(intent, "BLOCKED", null, null, null, "signature is malformed: " + e.getMessage());
+            return record(me, intent, "BLOCKED", null, null, null, "signature is malformed: " + e.getMessage());
         }
 
-        if (SwapIntent.NATIVE.equalsIgnoreCase(intent.tokenIn())) return wrap(intent);
+        if (SwapIntent.NATIVE.equalsIgnoreCase(intent.tokenIn())) return wrap(me, intent);
 
         Progress.run("policy", "Fresh quotes from every solver, then token allowlist, per-trade cap, slippage, deadline and nonce");
 
@@ -184,7 +280,7 @@ public class WalletService {
         }
         if (!reasons.isEmpty()) {
             Progress.fail("policy", String.join("; ", reasons));
-            return record(intent, "BLOCKED", best.orElse(null), null, null, String.join("; ", reasons));
+            return record(me, intent, "BLOCKED", best.orElse(null), null, null, String.join("; ", reasons));
         }
         Progress.ok("policy", "All checks passed", Map.of("cap", policy.policy().perTradeCap().get(symbolIn) + " " + symbolIn,
                 "maxSlippage", policy.policy().maxSlippageBps() / 100.0 + "%", "routing", routing(), "plan", best.get().describe()));
@@ -193,24 +289,24 @@ public class WalletService {
         if (shortOfMin) {   // allowPartialFill: re-solve for only the parts that pay the limit price
             Optional<Plan> partial = solve(solver, in, out, intent.minAmountOut());
             if (partial.isEmpty()) {
-                return record(intent, "BLOCKED", plan, null, null, "no part of the trade pays the limit price of "
+                return record(me, intent, "BLOCKED", plan, null, null, "no part of the trade pays the limit price of "
                         + price(in, out, intent.amountIn(), intent.minAmountOut()) + " " + symbolOut + " per " + symbolIn);
             }
             plan = partial.get();
         }
         if (!store.useNonce(intent.nonce())) {
             Progress.fail("nonce", "Nonce already used: replay");
-            return record(intent, "BLOCKED", plan, null, null, "nonce " + intent.nonce() + " was already used (replay)");
+            return record(me, intent, "BLOCKED", plan, null, null, "nonce " + intent.nonce() + " was already used (replay)");
         }
         Progress.ok("nonce", "Nonce burned: this intent can never run again", Map.of("nonce", intent.nonce().toString()));
-        return fill(intent, plan, shortOfMin, in, out);
+        return fill(me, intent, plan, shortOfMin, in, out);
     }
 
     /**
      * The signature is already checked. Policy (BNB per-trade cap, deadline, nonce, tokenOut WBNB), burn the nonce,
      * simulate WBNB.deposit with the BNB attached, send it, and count what the receipt's Deposit event says arrived.
      */
-    private Trade wrap(SwapIntent intent) {
+    private Trade wrap(Chain me, SwapIntent intent) {
         Progress.run("policy", "BNB per-trade cap, deadline and nonce; a wrap pays exactly 1 WBNB per BNB");
         String amount = BNB.format(intent.amountIn()) + " BNB";
         var reasons = new ArrayList<>(policy.check(intent, intent.amountIn(), Instant.now().getEpochSecond(),
@@ -221,40 +317,40 @@ public class WalletService {
         }
         if (!reasons.isEmpty()) {
             Progress.fail("policy", String.join("; ", reasons));
-            return record(intent, "BLOCKED", null, null, null, null, String.join("; ", reasons));
+            return record(me, intent, "BLOCKED", null, null, null, null, String.join("; ", reasons));
         }
         Progress.ok("policy", "All checks passed", Map.of("cap", policy.policy().perTradeCap().get("BNB") + " BNB",
                 "maxSlippage", "0% (1 WBNB per BNB)", "routing", "wrap", "plan", "WBNB.deposit"));
         if (!store.useNonce(intent.nonce())) {
             Progress.fail("nonce", "Nonce already used: replay");
-            return record(intent, "BLOCKED", null, null, null, null, "nonce " + intent.nonce() + " was already used (replay)");
+            return record(me, intent, "BLOCKED", null, null, null, null, "nonce " + intent.nonce() + " was already used (replay)");
         }
         Progress.ok("nonce", "Nonce burned: this intent can never run again", Map.of("nonce", intent.nonce().toString()));
 
-        String wbnb = intent.tokenOut(), calldata = FunctionEncoder.encode(new Function("deposit", List.of(), List.of()));
+        String wbnb = intent.tokenOut(), calldata = DEPOSIT;
         var leg = Map.<String, Object>of("route", "WBNB", "dex", "WBNB", "router", wbnb, "fn", "deposit", "amount", amount,
                 "out", BNB.format(intent.amountIn()), "leg", 1, "legs", 1);
         Progress.run("simulate", "eth_call WBNB.deposit() with " + amount + " attached", leg);
-        Optional<String> revert = chain.simulate(wbnb, calldata, intent.amountIn());
+        Optional<String> revert = me.simulate(wbnb, calldata, intent.amountIn());
         if (revert.isPresent()) {
             Progress.fail("simulate", "WBNB.deposit: " + revert.get());
-            return record(intent, "FAILED", "WBNB.deposit", intent.amountIn(), null, null, "WBNB.deposit reverted in simulation: " + revert.get());
+            return record(me, intent, "FAILED", "WBNB.deposit", intent.amountIn(), null, null, "WBNB.deposit reverted in simulation: " + revert.get());
         }
         Progress.ok("simulate", "Dry run passed: no revert", with(with(with(with(leg, "selector", calldata), "bytes", 4),
                 "calldata", calldata), "minOut", BNB.format(intent.minAmountOut()) + " WBNB"));
         Progress.run("send", "Wrap " + amount + " into WBNB", leg);
         try {
-            TransactionReceipt receipt = chain.send(wbnb, calldata, intent.amountIn());
-            String dst = "0x" + "0".repeat(24) + chain.wallet().substring(2).toLowerCase();
+            TransactionReceipt receipt = me.send(wbnb, calldata, intent.amountIn());
+            String dst = "0x" + "0".repeat(24) + me.wallet().substring(2).toLowerCase();
             BigInteger got = receipt.getLogs().stream()
                     .filter(l -> l.getAddress().equalsIgnoreCase(wbnb) && l.getTopics().size() == 2
                             && l.getTopics().get(0).equals(DEPOSIT_TOPIC) && l.getTopics().get(1).equalsIgnoreCase(dst))
                     .map(Log::getData).map(Numeric::toBigInt).reduce(BigInteger.ZERO, BigInteger::add);
             Progress.ok("send", "Mined", mined(leg, receipt));
-            return record(intent, "FILLED", "WBNB.deposit", intent.amountIn(), got, receipt.getTransactionHash(), "");
+            return record(me, intent, "FILLED", "WBNB.deposit", intent.amountIn(), got, receipt.getTransactionHash(), "");
         } catch (Exception e) {
             Progress.fail("send", "WBNB.deposit: " + e.getMessage());
-            return record(intent, "FAILED", "WBNB.deposit", intent.amountIn(), null, null, e.getMessage());
+            return record(me, intent, "FAILED", "WBNB.deposit", intent.amountIn(), null, null, e.getMessage());
         }
     }
 
@@ -263,20 +359,18 @@ public class WalletService {
      * Each leg's router enforces its own minimum on-chain: its share of minAmountOut by quote for a full fill,
      * the limit price times its amount for a partial fill.
      */
-    private Trade fill(SwapIntent intent, Plan plan, boolean partial, Token in, Token out) {
+    private Trade fill(Chain me, SwapIntent intent, Plan plan, boolean partial, Token in, Token out) {
         String symbolIn = props.symbol(intent.tokenIn()), symbolOut = props.symbol(intent.tokenOut());
-        var totals = new LinkedHashMap<String, BigInteger>();
-        plan.legs().forEach(l -> totals.merge(l.route().router(), l.amountIn(), BigInteger::add));
         var approved = new ArrayList<String>();
         var ready = new LinkedHashMap<Leg, String>();
         var problems = new ArrayList<String>();
         try {
-            for (var e : totals.entrySet()) {
+            for (var e : totals(plan).entrySet()) {
                 String router = e.getKey(), dex = dexName(router), amount = in.format(e.getValue()) + " " + symbolIn;
                 var data = Map.<String, Object>of("spender", router, "dex", dex, "amount", amount);
                 Progress.run("approve", "approve(" + dex + " router, exactly " + amount + ")", data);
                 approved.add(router);
-                String tx = approveExact(intent.tokenIn(), router, e.getValue());
+                String tx = approveExact(me, intent.tokenIn(), router, e.getValue());
                 Progress.ok("approve", tx == null ? "Allowance was already exactly " + amount : "Exact approval mined: " + amount,
                         tx == null ? data : with(data, "tx", tx));
             }
@@ -285,25 +379,23 @@ public class WalletService {
             // Sent but unconfirmed: the allowance may still read 0, so reset without checking; the later nonce lands after it.
             if (e instanceof TransactionException te && te.getTransactionHash().isPresent()) {
                 try {
-                    chain.send(intent.tokenIn(), approve(approved.get(approved.size() - 1), BigInteger.ZERO));
+                    me.send(intent.tokenIn(), approve(approved.get(approved.size() - 1), BigInteger.ZERO));
                 } catch (Exception r) {
                     log.warn("could not reset the unconfirmed approval {}: {}", te.getTransactionHash().get(), r.getMessage());
                 }
             }
-            revoke(intent.tokenIn(), approved);
-            return record(intent, "FAILED", plan, null, null, e.getMessage());
+            revoke(me, intent.tokenIn(), approved);
+            return record(me, intent, "FAILED", plan, null, null, e.getMessage());
         }
 
         int n = plan.legs().size(), i = 0;
         for (Leg l : plan.legs()) {
-            BigInteger legMin = partial
-                    ? ceilDiv(l.amountIn().multiply(intent.minAmountOut()), intent.amountIn())
-                    : ceilDiv(l.quotedOut().multiply(intent.minAmountOut()), plan.amountOut());
+            BigInteger legMin = legMin(intent, plan, l, partial);
             String calldata = dexes.swapCalldata(l.route(), intent.tokenIn(), intent.tokenOut(), l.amountIn(), legMin,
-                    intent.deadline(), chain.wallet());
+                    intent.deadline(), me.wallet());
             var leg = legInfo(l, ++i, n, in, out);
             Progress.run("simulate", "eth_call " + l.route().function() + " on " + l.route().label() + " with the exact calldata", leg);
-            Optional<String> revert = chain.simulate(l.route().router(), calldata);
+            Optional<String> revert = me.simulate(l.route().router(), calldata);
             if (revert.isPresent()) {
                 Progress.fail("simulate", l.route().label() + ": " + revert.get());
                 problems.add(l.route().label() + " reverted in simulation: " + revert.get());
@@ -315,8 +407,8 @@ public class WalletService {
             ready.put(l, calldata);
         }
         if (ready.isEmpty() || (!problems.isEmpty() && !intent.allowPartialFill())) {
-            revoke(intent.tokenIn(), approved);
-            return record(intent, "FAILED", plan, null, null, String.join("; ", problems));
+            revoke(me, intent.tokenIn(), approved);
+            return record(me, intent, "FAILED", plan, null, null, String.join("; ", problems));
         }
 
         var filled = new ArrayList<Leg>();
@@ -329,8 +421,8 @@ public class WalletService {
             var leg = legInfo(l, ++i, ready.size(), in, out);
             Progress.run("send", "Leg " + i + "/" + ready.size() + ": " + leg.get("amount") + " into " + l.route().label(), leg);
             try {
-                TransactionReceipt receipt = chain.send(l.route().router(), e.getValue());
-                got = got.add(received(receipt, intent.tokenOut()));
+                TransactionReceipt receipt = me.send(l.route().router(), e.getValue());
+                got = got.add(received(me, receipt, intent.tokenOut()));
                 filled.add(l);
                 txs.add(receipt.getTransactionHash());
                 Progress.ok("send", "Mined", mined(leg, receipt));
@@ -341,7 +433,7 @@ public class WalletService {
                 if (!intent.allowPartialFill()) break;
             }
         }
-        revoke(intent.tokenIn(), approved);
+        revoke(me, intent.tokenIn(), approved);
 
         // The reset is sent with a later nonce, so once it is mined every swap sent before it is too:
         // a leg whose receipt wait timed out has now either filled or reverted, and the record says which.
@@ -350,7 +442,7 @@ public class WalletService {
             String hash = (String) e.getValue().get("tx");
             Optional<TransactionReceipt> receipt = chain.receipt(hash);
             if (receipt.isPresent() && receipt.get().isStatusOK()) {
-                got = got.add(received(receipt.get(), intent.tokenOut()));
+                got = got.add(received(me, receipt.get(), intent.tokenOut()));
                 filled.add(l);
                 txs.add(hash);
                 Progress.ok("send", "Mined after the receipt wait timed out", mined(e.getValue(), receipt.get()));
@@ -361,29 +453,46 @@ public class WalletService {
         }
 
         BigInteger filledIn = filled.stream().map(Leg::amountIn).reduce(BigInteger.ZERO, BigInteger::add);
-        if (filled.isEmpty()) return record(intent, "FAILED", plan, null, null, String.join("; ", problems));
+        if (filled.isEmpty()) return record(me, intent, "FAILED", plan, null, null, String.join("; ", problems));
         Plan done = new Plan(plan.solver(), filled);
-        if (filledIn.equals(intent.amountIn())) return record(intent, "FILLED", done, got, String.join(",", txs), "");
+        if (filledIn.equals(intent.amountIn())) return record(me, intent, "FILLED", done, got, String.join(",", txs), "");
         String why = "partial fill: %s of %s %s filled at or above %s %s per %s; the rest stays in the wallet".formatted(
                 in.format(filledIn), in.format(intent.amountIn()), symbolIn,
                 price(in, out, intent.amountIn(), intent.minAmountOut()), symbolOut, symbolIn);
         if (!intent.allowPartialFill()) why += "; the intent asked for all or nothing, but legs are separate transactions";
         if (!problems.isEmpty()) why += "; " + String.join("; ", problems);
-        return record(intent, "PARTIAL", done, got, String.join(",", txs), why);
+        return record(me, intent, "PARTIAL", done, got, String.join(",", txs), why);
     }
 
-    public Map<String, String> balances() {
+    /** What a wallet holds on the fork now; null for the demo wallet. */
+    public Map<String, String> balances(String wallet) {
+        return balances(account(wallet), DefaultBlockParameterName.LATEST);
+    }
+
+    /** What the wallet really holds on BSC: its balances at the fork's own block, before anything was traded here. */
+    public Snapshot snapshot(String wallet) {
+        Chain me = account(wallet);
+        long block = chain.forkBlock();
+        Snapshot s = snapshots.get(me.wallet());
+        if (s != null && s.block() == block) return s;
+        snapshots.values().removeIf(old -> old.block() != block);   // re-forked: every older snapshot is stale
+        s = new Snapshot(block, balances(me, DefaultBlockParameter.valueOf(BigInteger.valueOf(block))));
+        snapshots.put(me.wallet(), s);
+        return s;
+    }
+
+    private Map<String, String> balances(Chain me, DefaultBlockParameter at) {
         var balances = new LinkedHashMap<String, String>();
-        balances.put("BNB", BNB.format(chain.nativeBalance()));
-        props.tokens().forEach((symbol, token) -> balances.put(symbol, token.format(erc20(token.address(), "balanceOf",
-                new Address(chain.wallet())))));
+        balances.put("BNB", BNB.format(me.nativeBalance(at)));
+        props.tokens().forEach((symbol, token) -> balances.put(symbol, token.format(erc20(at, token.address(), "balanceOf",
+                new Address(me.wallet())))));
         return balances;
     }
 
     /** Approves exactly amountIn, never more. Skipped only if the allowance already equals it. */
-    private String approveExact(String token, String spender, BigInteger amount) throws Exception {
-        if (erc20(token, "allowance", new Address(chain.wallet()), new Address(spender)).equals(amount)) return null;
-        return chain.send(token, approve(spender, amount)).getTransactionHash();
+    private String approveExact(Chain me, String token, String spender, BigInteger amount) throws Exception {
+        if (erc20(token, "allowance", new Address(me.wallet()), new Address(spender)).equals(amount)) return null;
+        return me.send(token, approve(spender, amount)).getTransactionHash();
     }
 
     private Solver solver(Token in, Token out, BigInteger amountIn) {
@@ -473,17 +582,30 @@ public class WalletService {
         return out.toDecimal(minOut).divide(in.toDecimal(amountIn), new MathContext(6)).stripTrailingZeros().toPlainString();
     }
 
+    /** What each router must be approved for: exactly the sum of its legs. */
+    private static Map<String, BigInteger> totals(Plan plan) {
+        var totals = new LinkedHashMap<String, BigInteger>();
+        plan.legs().forEach(l -> totals.merge(l.route().router(), l.amountIn(), BigInteger::add));
+        return totals;
+    }
+
+    /** One leg's own minimum: its share of minAmountOut by quote, or for a partial fill the limit price times its amount. */
+    private static BigInteger legMin(SwapIntent intent, Plan plan, Leg l, boolean partial) {
+        return partial ? ceilDiv(l.amountIn().multiply(intent.minAmountOut()), intent.amountIn())
+                : ceilDiv(l.quotedOut().multiply(intent.minAmountOut()), plan.amountOut());
+    }
+
     private static BigInteger ceilDiv(BigInteger a, BigInteger b) {
         BigInteger[] qr = a.divideAndRemainder(b);
         return qr[1].signum() == 0 ? qr[0] : qr[0].add(BigInteger.ONE);
     }
 
     /** Leaves no allowance behind: a dropped or failed leg would otherwise leave its approval unspent. */
-    private void revoke(String token, List<String> spenders) {
+    private void revoke(Chain me, String token, List<String> spenders) {
         for (String spender : spenders) {
             try {
-                if (erc20(token, "allowance", new Address(chain.wallet()), new Address(spender)).signum() > 0) {
-                    chain.send(token, approve(spender, BigInteger.ZERO));
+                if (erc20(token, "allowance", new Address(me.wallet()), new Address(spender)).signum() > 0) {
+                    me.send(token, approve(spender, BigInteger.ZERO));
                     Progress.ok("revoke", "Leftover approval for " + dexName(spender) + " reset to 0", Map.of("spender", spender));
                 }
             } catch (Exception e) {
@@ -497,8 +619,12 @@ public class WalletService {
     }
 
     private BigInteger erc20(String token, String method, Address... args) {
+        return erc20(DefaultBlockParameterName.LATEST, token, method, args);
+    }
+
+    private BigInteger erc20(DefaultBlockParameter at, String token, String method, Address... args) {
         Function fn = new Function(method, List.of(args), List.of(new TypeReference<Uint256>() {}));
-        return chain.call(token, fn).map(out -> (BigInteger) out.get(0).getValue())
+        return chain.call(token, fn, at).map(out -> (BigInteger) out.get(0).getValue())
                 .orElseThrow(() -> new IllegalStateException(method + " reverted on " + token));
     }
 
@@ -516,19 +642,19 @@ public class WalletService {
     }
 
     /** Sum of tokenOut Transfer events to the wallet in this receipt: what we actually got. */
-    private BigInteger received(TransactionReceipt receipt, String tokenOut) {
-        String to = "0x" + "0".repeat(24) + chain.wallet().substring(2).toLowerCase();
+    private BigInteger received(Chain me, TransactionReceipt receipt, String tokenOut) {
+        String to = "0x" + "0".repeat(24) + me.wallet().substring(2).toLowerCase();
         return receipt.getLogs().stream()
                 .filter(l -> l.getAddress().equalsIgnoreCase(tokenOut) && l.getTopics().size() == 3
                         && l.getTopics().get(0).equals(TRANSFER_TOPIC) && l.getTopics().get(2).equalsIgnoreCase(to))
                 .map(Log::getData).map(Numeric::toBigInt).reduce(BigInteger.ZERO, BigInteger::add);
     }
 
-    private Trade record(SwapIntent i, String status, Plan plan, BigInteger realized, String txHash, String reasons) {
-        return record(i, status, plan == null ? null : plan.describe(), plan == null ? null : plan.amountOut(), realized, txHash, reasons);
+    private Trade record(Chain me, SwapIntent i, String status, Plan plan, BigInteger realized, String txHash, String reasons) {
+        return record(me, i, status, plan == null ? null : plan.describe(), plan == null ? null : plan.amountOut(), realized, txHash, reasons);
     }
 
-    private Trade record(SwapIntent i, String status, String route, BigInteger quoted, BigInteger realized, String txHash,
+    private Trade record(Chain me, SwapIntent i, String status, String route, BigInteger quoted, BigInteger realized, String txHash,
                          String reasons) {
         boolean wrap = SwapIntent.NATIVE.equalsIgnoreCase(i.tokenIn());
         String in = wrap ? "BNB" : Optional.ofNullable(props.symbol(i.tokenIn())).orElse(i.tokenIn());
@@ -537,7 +663,7 @@ public class WalletService {
         Trade trade = store.insert(new Trade(null, Instant.now(), status, in, out, fmt(tIn, i.amountIn()),
                 route, quoted == null ? null : fmt(tOut, quoted),
                 fmt(tOut, i.minAmountOut()), realized == null ? null : fmt(tOut, realized),
-                i.nonce().toString(), txHash, reasons));
+                i.nonce().toString(), txHash, reasons, me.wallet()));
         log.info("{} {} {} -> {} {}", status, trade.amountIn(), in, out, reasons);
         return trade;
     }
