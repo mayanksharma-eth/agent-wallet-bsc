@@ -41,7 +41,7 @@ async function evaluate() {
     $('decision').textContent = decision.allowed ? 'Allowed by this policy preflight. A wallet signature and execution checks are still required.' : 'Request rejected by your policy.';
     $('reasons').replaceChildren(...decision.reasons.map(reason => { const li = document.createElement('li'); li.textContent = reason; return li; }));
     $('exchange').textContent = 'POST /v1' + path + '\nAuthorization: Bearer <session credential omitted>\n\n' + JSON.stringify({ intent }, null, 2) + '\n\n' + JSON.stringify(decision, null, 2);
-    $('example').textContent = 'import { Mandate } from "@mandate/sdk";\n\nconst mandate = new Mandate({\n  environment: "sandbox",\n  apiKey: process.env.MANDATE_API_KEY,\n  baseUrl: ' + JSON.stringify(location.origin) + '\n});\nconst policy = await mandate.policies.create(' + JSON.stringify(policy.configuration, null, 2) + ');\nconst decision = await mandate.policies.evaluate({\n  policyId: policy.id,\n  intent: ' + JSON.stringify(intent, null, 2) + '\n});\nconsole.log(decision);';
+    $('example').textContent = 'import { Mandate } from "@mayanksharma0056/sdk";\n\nconst mandate = new Mandate({\n  environment: "sandbox",\n  apiKey: process.env.MANDATE_API_KEY,\n  baseUrl: ' + JSON.stringify(location.origin) + '\n});\nconst policy = await mandate.policies.create(' + JSON.stringify(policy.configuration, null, 2) + ');\nconst decision = await mandate.policies.evaluate({\n  policyId: policy.id,\n  intent: ' + JSON.stringify(intent, null, 2) + '\n});\nconsole.log(decision);';
     track('policy_evaluated'); if (!decision.allowed) track('first_policy_rejection');
   } catch (error) { $('decision').textContent = error.message; }
   finally { button.disabled = false; lockInputs(false); }

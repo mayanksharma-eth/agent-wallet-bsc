@@ -5,10 +5,10 @@ browser with `fetch`. ESM, strict types and runtime response validation; no runt
 dependencies. Sandbox execution is restricted to chain 31337.
 
 ```sh
-npm install @mandate/sdk
+npm install @mayanksharma0056/sdk
 ```
 
-For a source build while the initial registry release is pending:
+To build and test from source:
 
 ```sh
 git clone https://github.com/mayanksharma-eth/agent-wallet-bsc.git
@@ -22,7 +22,7 @@ npm run test:package
 ## First policy decision, without an application API key
 
 ```ts
-import { Mandate } from "@mandate/sdk";
+import { Mandate } from "@mayanksharma0056/sdk";
 
 const anonymous = new Mandate({ environment: "sandbox" });
 const capabilities = await anonymous.capabilities();
@@ -51,7 +51,7 @@ credential; there is no automatic developer-key issuance.
 ## Persistent application credentials
 
 ```ts
-import { Mandate } from "@mandate/sdk";
+import { Mandate } from "@mayanksharma0056/sdk";
 
 const mandate = new Mandate({
   environment: "sandbox",

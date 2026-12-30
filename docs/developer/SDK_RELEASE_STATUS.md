@@ -1,6 +1,6 @@
 # Initial npm release status — 2026-12-30
 
-The owner explicitly authorized publishing the SDK. `@mandate/sdk@0.1.0` is
+The owner explicitly authorized publishing the SDK. `@mayanksharma0056/sdk@0.1.0` is
 prepared for public release, but **is not published on npm yet**.
 
 ## Completed
@@ -20,19 +20,13 @@ prepared for public release, but **is not published on npm yet**.
   and does not establish registry authorization.
 - Added distribution checks to CI on Node 20, 22 and 24.
 
-## Exact remaining blocker
+## Registry authorization
 
-`npm whoami --registry=https://registry.npmjs.org/` returns `ENEEDAUTH`. This
-machine has no npm login configuration or publishing token. The package's public
-registry lookup returns 404; scope ownership cannot be inferred from that result.
-The publishing account/organization and permission to use `@mandate` must be
-verified. No alternative package name or organization is created without the
-owner choosing it.
-
-Complete npm login locally, including npm's browser/second-factor prompts. Do not
-paste tokens or passwords into chat. Then follow [sdk/RELEASING.md](../../sdk/RELEASING.md)
-to publish the tested tarball, independently install the registry version, and
-only then update public availability labels and publish the GitHub release.
+npm login completed successfully as `mayank-mandate`. Organization membership
+confirms that this account is an owner of `mayanksharma0056`. The owner selected
+this organization, so the release name is `@mayanksharma0056/sdk`. The original
+`@mandate/sdk` name is not being used. The first publication and registry-consumer
+verification are the remaining release steps.
 
 ## Other follow-ups
 

@@ -1,5 +1,5 @@
 {
-  "name": "@mandate/sdk",
+  "name": "@mayanksharma0056/sdk",
   "version": "0.1.0",
   "description": "Typed adapters for the Mandate fork sandbox developer API",
   "type": "module",
