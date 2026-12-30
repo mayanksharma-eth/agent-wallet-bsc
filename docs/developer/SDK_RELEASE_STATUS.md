@@ -1,6 +1,6 @@
 # Initial npm release status — 2026-12-30
 
-The owner explicitly authorized publishing the SDK. `@mayanksharma0056/sdk@0.1.0` is
+The owner explicitly authorized publishing the SDK. `mandate-fund-sdk@0.1.0` is
 prepared for public release, but **is not published on npm yet**.
 
 ## Completed
@@ -22,11 +22,10 @@ prepared for public release, but **is not published on npm yet**.
 
 ## Registry authorization
 
-npm login completed successfully as `mayank-mandate`. Organization membership
-confirms that this account is an owner of `mayanksharma0056`. The owner selected
-this organization, so the release name is `@mayanksharma0056/sdk`. The original
-`@mandate/sdk` name is not being used. The first publication and registry-consumer
-verification are the remaining release steps.
+npm authentication completed successfully. The public install name selected for
+the release is `mandate-fund-sdk`. It contains no maintainer name. Registry
+publication and an independent registry-consumer verification are the remaining
+release steps; a login alone does not establish successful publication.
 
 ## Other follow-ups
 

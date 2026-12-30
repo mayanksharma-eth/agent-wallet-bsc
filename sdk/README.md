@@ -5,7 +5,7 @@ browser with `fetch`. ESM, strict types and runtime response validation; no runt
 dependencies. Sandbox execution is restricted to chain 31337.
 
 ```sh
-npm install @mayanksharma0056/sdk
+npm install mandate-fund-sdk
 ```
 
 To build and test from source:
@@ -22,7 +22,7 @@ npm run test:package
 ## First policy decision, without an application API key
 
 ```ts
-import { Mandate } from "@mayanksharma0056/sdk";
+import { Mandate } from "mandate-fund-sdk";
 
 const anonymous = new Mandate({ environment: "sandbox" });
 const capabilities = await anonymous.capabilities();
@@ -51,7 +51,7 @@ credential; there is no automatic developer-key issuance.
 ## Persistent application credentials
 
 ```ts
-import { Mandate } from "@mayanksharma0056/sdk";
+import { Mandate } from "mandate-fund-sdk";
 
 const mandate = new Mandate({
   environment: "sandbox",

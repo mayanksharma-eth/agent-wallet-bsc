@@ -1,10 +1,9 @@
 # SDK release procedure
 
-The initial release is prepared as `@mayanksharma0056/sdk@0.1.0`. Publication was authorized
-by the owner on 2026-12-30. Registry authentication as `mayank-mandate` and ownership of the
-`@mayanksharma0056` scope were verified before the first publish. A public package lookup returning
-404 establishes only that no public package is visible; it does not establish
-scope ownership or permission to publish.
+The release is `mandate-fund-sdk@0.1.0`. The owner authorized publication and
+selected a Mandate-only install name. Registry authentication is performed using
+the existing maintainer account. Check `npm whoami`, 2FA readiness and registry
+name availability before publishing any new package/version.
 
 ## Validate and build the exact artifact
 
@@ -32,25 +31,22 @@ are excluded. CI verifies this boundary on Node 20, 22 and 24.
 ```sh
 npm login --auth-type=web --registry=https://registry.npmjs.org/
 npm whoami --registry=https://registry.npmjs.org/
-npm org ls mayanksharma0056 --json
-npm view @mayanksharma0056/sdk versions --json --registry=https://registry.npmjs.org/
-npm publish /path/to/private/release-directory/mayanksharma0056-sdk-0.1.0.tgz --access public --registry=https://registry.npmjs.org/
+npm view mandate-fund-sdk versions --json --registry=https://registry.npmjs.org/
+npm publish /path/to/private/release-directory/mandate-fund-sdk-0.1.0.tgz --access public --registry=https://registry.npmjs.org/
 ```
 
 Complete npm's browser or second-factor steps directly. Never paste credentials
 into chat, commit them, add them to backend configuration, or pass them on a
-command line. If the account does not control `@mayanksharma0056`, the owner must provide
-access or choose another package name before publication. Do not silently rename
-the SDK or create an unrelated npm organization.
+command line. Do not silently rename the SDK or create an npm organization.
 
 The publish command uses the exact tested tarball. Once a version is published,
 do not assume it can be replaced; changes require a new version.
 
 ## Verify before announcing availability
 
-1. Confirm `npm view @mayanksharma0056/sdk@0.1.0 version dist.integrity --json` matches the
+1. Confirm `npm view mandate-fund-sdk@0.1.0 version dist.integrity --json` matches the
    version and integrity of the tested tarball.
-2. Install `@mayanksharma0056/sdk@0.1.0` from npm in a new consumer directory with
+2. Install `mandate-fund-sdk@0.1.0` from npm in a new consumer directory with
    `--ignore-scripts`, and run the guest quickstart against the public backend.
 3. Publish the GitHub release and attach the tested tarball/checksums. Record the
    source commit and npm package URL.
