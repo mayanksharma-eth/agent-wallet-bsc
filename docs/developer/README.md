@@ -24,8 +24,9 @@ regenerate it. The capability audit and dependency plan are in [IMPLEMENTATION.m
    credential rotation is performed by this change. Missing configuration fails
    closed: no external developer account can authenticate.
 3. Build the SDK: `cd sdk && npm ci && npm test`. Install its local directory in
-   your application. The package name has not been checked for publication and
-   the package is marked private.
+   your application. The initial npm release is prepared and authorized, but
+   registry authentication and scope permission are still required. See
+   [SDK release procedure](../../sdk/RELEASING.md).
 4. Run the SDK example in [sdk/README.md](../../sdk/README.md). It creates a policy
    and rejects a 2 WBNB request against a 1 WBNB cap. No wallet is needed.
 5. For execution, bring an already-connected external wallet and use

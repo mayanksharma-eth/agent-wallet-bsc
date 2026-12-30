@@ -78,9 +78,10 @@ The package includes strict types, decimal/integer strings, runtime validation,
 structured errors, caller-supplied idempotency keys, timeouts and optional bounded
 GET retries. It never automatically retries mutations. WalletAdapter,
 PolicyEngine and ExecutionAdapter interfaces plus EIP-1193 and standalone
-TypeScript examples wrap implemented capabilities. The package remains private
-and unpublished; registry-name availability must be verified before an approved
-release.
+TypeScript examples wrap implemented capabilities. The package is prepared for
+public npm release, including an MIT license and tested installable tarball.
+Publication is authorized but remains blocked on npm login and verified scope
+permission; no npm availability is claimed. See [the release procedure](../../sdk/RELEASING.md).
 
 ## Security assumptions and protections
 

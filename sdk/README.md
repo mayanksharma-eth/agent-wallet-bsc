@@ -1,23 +1,61 @@
 # Mandate TypeScript SDK
 
-Local, unpublished `@mandate/sdk` package. Node 20+ / modern browser fetch.
-The package is private until registry name availability, release review and
-explicit publishing approval are complete. No package has been published.
+TypeScript client for Mandate's public fork sandbox API. Node 20+ or a modern
+browser with `fetch`. ESM, strict types and runtime response validation; no runtime
+dependencies. Sandbox execution is restricted to chain 31337.
 
 ```sh
-cd sdk
+npm install @mandate/sdk
+```
+
+For a source build while the initial registry release is pending:
+
+```sh
+git clone https://github.com/mayanksharma-eth/agent-wallet-bsc.git
+cd agent-wallet-bsc/sdk
 npm ci
 npm test
-npm run build
-# From your application: npm install /absolute/path/to/Wallet-Guard/sdk
+npm run test:package
+# From your application: npm install /absolute/path/to/agent-wallet-bsc/sdk
 ```
+
+## First policy decision, without an application API key
+
+```ts
+import { Mandate } from "@mandate/sdk";
+
+const anonymous = new Mandate({ environment: "sandbox" });
+const capabilities = await anonymous.capabilities();
+const handoff = await anonymous.sandbox.createSession({
+  maxSlippageBps: 30,
+  perTradeCap: { WBNB: "1" },
+  routing: capabilities.routing
+});
+const reference = new URLSearchParams(new URL(handoff.redirectUrl).hash.slice(1))
+  .get("session");
+if (!reference) throw new Error("The sandbox handoff is missing");
+const claimed = await anonymous.sandbox.claim(reference);
+const mandate = new Mandate({ environment: "sandbox", apiKey: claimed.token });
+const decision = await mandate.policies.evaluate({
+  policyId: claimed.session.policyId,
+  intent: { action: "swap", tokenIn: "WBNB", tokenOut: "USDT", amount: "2", slippageBps: 30 }
+});
+console.log(decision.allowed, decision.reasons); // Actual backend rejection.
+```
+
+Guest policies are locked for the one-hour session. Never log the guest token,
+reference or signatures. No wallet, signature or transaction is needed for this
+policy decision. Persistent applications require an operator-provisioned scoped
+credential; there is no automatic developer-key issuance.
+
+## Persistent application credentials
 
 ```ts
 import { Mandate } from "@mandate/sdk";
 
 const mandate = new Mandate({
   environment: "sandbox",
-  baseUrl: "http://localhost:8080",
+  baseUrl: "https://demo.mandate.fund",
   apiKey: process.env.MANDATE_API_KEY,
   timeoutMs: 65000,
   maxReadRetries: 0
@@ -56,8 +94,9 @@ by its ID. Only GET retries are configurable (0–2). Long `Retry-After` delays 
 returned to the caller rather than hidden by a retry loop. `MandateError` exposes
 `code`, `status`, `requestId`, and `retryAfterSeconds` without including secrets.
 
-See [the developer guide](../docs/developer/README.md) and TypeScript
-[agent example](examples/agent.ts). `examples/evaluate.ts` is runnable on Node
+See [the developer guide](https://github.com/mayanksharma-eth/agent-wallet-bsc/blob/main/docs/developer/README.md) and TypeScript
+[agent example](https://github.com/mayanksharma-eth/agent-wallet-bsc/blob/main/sdk/examples/agent.ts). The source
+[`examples/evaluate.ts`](https://github.com/mayanksharma-eth/agent-wallet-bsc/blob/main/sdk/examples/evaluate.ts) is runnable on Node
 22.18+ with native TypeScript support after building; no transaction is submitted.
 `ExternalWallet` demonstrates EIP-1193 integration with an already-connected
 wallet. Safe/ERC-1271, Privy, CoW, tenant limit/stop-loss orders and production
@@ -74,3 +113,13 @@ coverage, quantities and gas sums, without treating these observations as
 independently verified proofs or permission to retry an UNKNOWN execution.
 Unexpired developer drafts can be simulated after a backend restart; the original
 persisted nonce, deadline and policy binding remain in force.
+
+
+## Package and release checks
+
+`npm run test:package` builds and packs the distribution, checks its file allowlist
+and license, installs the tarball in a separate temporary consumer, verifies ESM
+imports and the public TypeScript declarations, and tests an actual client request
+through an injected transport. Set `MANDATE_PACK_TEST_LIVE=1` to additionally test
+a guest policy decision against the deployed HTTPS API; no signing or execution
+is performed by that check. `prepack` always builds the distribution.
