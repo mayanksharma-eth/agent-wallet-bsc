@@ -1,5 +1,7 @@
 # Agent Wallet (BSC)
 
+Developer infrastructure: [API, SDK and isolated sandbox onboarding guide](docs/developer/README.md).
+
 Intent-based, policy-guarded swaps, limit orders and stop-losses for AI agents on BNB Smart Chain.
 Java 21 · Spring Boot 3.4 · web3j · Spring AI MCP · PancakeSwap + Uniswap (V2/V3)
 

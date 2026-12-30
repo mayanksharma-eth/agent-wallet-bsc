@@ -1,0 +1,85 @@
+# Public sandbox deployment — 2026-12-30
+
+The existing backend and connected landing are deployed publicly:
+
+- [Policy playground](https://www.mandate.fund/#policy-playground)
+- [Trading demo](https://demo.mandate.fund/)
+- [API health](https://demo.mandate.fund/v1/health)
+- [Developer documentation](https://www.mandate.fund/docs)
+- [OpenAPI](https://demo.mandate.fund/v1/openapi.json)
+- [SDK source](https://github.com/mayanksharma-eth/agent-wallet-bsc/tree/main/sdk)
+
+## Verified against the public deployment
+
+`scripts/test-deployed-sandbox.mjs` exercised the public HTTPS landing and backend
+using the real TypeScript SDK. A private SSH-forwarded RPC was used only to fund
+a newly generated disposable fork address and inspect receipts. The test refuses
+any chain other than 31337 and never logs credentials, keys or signatures.
+
+- Landing → one-use opaque handoff → actual rejected policy request: 3,906 ms
+  for this observation, including redemption and policy retrieval. This is not
+  a latency guarantee. A permitted request also passed preflight.
+- The session policy refused guest modification (403); a second session could
+  not read its policy or intent (404). Reusing the handoff failed.
+- A 0.02 BNB wrap simulated, accepted the external EIP-712 signature, and settled
+  FILLED with 0.02 WBNB received and 45,038 observed transaction gas.
+- A 0.01 WBNB→USDT swap followed the same lifecycle and settled FILLED with
+  4.588166950445460933 USDT received and 201,853 observed transaction gas.
+- Both receipts' transaction hashes, block hashes, successful status and gas
+  matched the private fork RPC. Swap evidence included the approval transaction.
+- Replaying each original idempotency key returned the original result; a fresh
+  execution attempt was refused (409).
+- Public RPC reads reported chain 31337 and public transaction submission was
+  refused. Health, capabilities, authentication, exact CORS, sandbox CSP/frame
+  restrictions and OpenAPI checks passed.
+- Native Chrome verified the actual public CTA, imported configuration, fragment
+  removal and backend rejection. Full mobile visual review and extension-wallet
+  signing were not performed; signed transactions were tested through the SDK.
+
+The sanitized result is [deployment-verification.json](deployment-verification.json).
+The keeper periodically resets this private fork, so these hashes are historical
+test observations and will cease to resolve after reset.
+
+Local release validation passed: 66 Java tests, 20 landing tests, SDK type/example
+checks and all 13 SDK tests with the live local fork test enabled. The existing
+18 contract tests passed against the local fork; contracts were unchanged.
+Landing lint and optimized production build passed.
+
+## Deployment and recovery
+
+The backend uses the existing single-server Compose project `mandate-demo`, its
+existing H2 volume, private Anvil container, keeper and Cloudflare tunnel. Only
+the application image was rebuilt/recreated. No domain, tunnel, credential or
+contract deployment was changed. The application binds to loopback through the
+existing `server.override.yml`; privileged RPC remains private.
+
+Before cutover, the previous image was tagged for rollback, the source directory
+was archived, and the app was stopped briefly for a consistent H2 copy. Private
+backups are under `~/mandate-backups/<release>/`; source archives and checksums
+are under `~/mandate-releases/`. Backups include deployment secrets and must not
+be published or made world-readable.
+
+Recovery uses the saved image and original Compose files with the same project
+name and volume. Stop only `app`, preserve a new database copy, restore the
+previous source configuration, tag the saved image back to `mandate-demo-app`,
+then start only `app` without building or touching Anvil/keeper. Check health and
+logs before considering any database restoration; do not reset the database or
+fork as part of an ordinary app rollback.
+
+Landing publication uses the existing GitHub `main` → Vercel production
+integration. Its successful deployment status and the public domain were checked.
+The anonymous onboarding proxy defaults to the existing first-party demo origin;
+local development can override it. Existing email-provider settings are preserved.
+
+## Remaining availability boundaries
+
+This is a public **fork sandbox**, not mainnet execution infrastructure. New guest
+sessions have no automatically funded wallet. Execution requires a chain-31337
+external address with test balances and its explicit signature. The original
+shared trading demo remains available separately.
+
+The SDK source is available to build locally; no npm package was published.
+Persistent developer credentials still require operator provisioning; the public
+playground uses short-lived, policy-locked guest credentials. Aggregate analytics
+remain disabled. Tenant orders, USD/daily limits, Safe, Privy and CoW adapters are
+not implemented. See [DELIVERY.md](DELIVERY.md) for the full limitations.

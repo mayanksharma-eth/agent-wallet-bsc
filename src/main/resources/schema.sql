@@ -80,3 +80,39 @@ CREATE TABLE IF NOT EXISTS waitlist (
   email     VARCHAR(254) PRIMARY KEY,
   joined_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Developer infrastructure: every resource is tenant-qualified, including idempotency.
+CREATE TABLE IF NOT EXISTS developer_policies (
+  id VARCHAR(64) PRIMARY KEY, tenant VARCHAR(128) NOT NULL,
+  version INT NOT NULL, revoked BOOLEAN NOT NULL DEFAULT FALSE,
+  body CLOB NOT NULL, created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS developer_policies_tenant ON developer_policies(tenant, id);
+CREATE TABLE IF NOT EXISTS sandbox_sessions (
+  id VARCHAR(64) PRIMARY KEY, reference_hash VARCHAR(64) NOT NULL UNIQUE,
+  credential_hash VARCHAR(64) UNIQUE, reference_expires BIGINT NOT NULL,
+  expires BIGINT NOT NULL, policy_id VARCHAR(64) NOT NULL, redeemed BOOLEAN NOT NULL DEFAULT FALSE
+);
+CREATE TABLE IF NOT EXISTS developer_intents (
+  id VARCHAR(80) PRIMARY KEY, tenant VARCHAR(128) NOT NULL,
+  policy_id VARCHAR(64) NOT NULL, policy_version INT NOT NULL,
+  wallet VARCHAR(42) NOT NULL, body CLOB NOT NULL,
+  status VARCHAR(24) NOT NULL, signature VARCHAR(132), simulation CLOB,
+  execution CLOB, created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS developer_intents_tenant ON developer_intents(tenant, id);
+CREATE TABLE IF NOT EXISTS developer_idempotency (
+  tenant VARCHAR(128) NOT NULL, path VARCHAR(256) NOT NULL, key_hash VARCHAR(64) NOT NULL,
+  request_hash VARCHAR(64) NOT NULL, response CLOB, created_at BIGINT NOT NULL,
+  PRIMARY KEY(tenant, path, key_hash)
+);
+
+-- Optional aggregate analytics: event names and UTC day only; no payloads, IPs or signing data.
+CREATE TABLE IF NOT EXISTS developer_event_counts (
+  bucket_day VARCHAR(10) NOT NULL, event_name VARCHAR(64) NOT NULL, source_kind VARCHAR(16) NOT NULL,
+  total BIGINT NOT NULL, PRIMARY KEY(bucket_day,event_name,source_kind)
+);
+CREATE TABLE IF NOT EXISTS developer_milestones (
+  subject_hash VARCHAR(64) NOT NULL, event_name VARCHAR(96) NOT NULL,
+  bucket_day VARCHAR(10) NOT NULL, PRIMARY KEY(subject_hash,event_name)
+);

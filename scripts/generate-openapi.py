@@ -1,0 +1,73 @@
+import json
+S={
+ 'Error':{'type':'object','required':['error'],'properties':{'error':{'type':'object','required':['code','message','requestId'],'properties':{k:{'type':'string'} for k in ['code','message','requestId']}}}},
+ 'PolicyConfiguration':{'type':'object','additionalProperties':False,'required':['maxSlippageBps','perTradeCap'],'properties':{'maxSlippageBps':{'type':'integer','minimum':0,'maximum':10000},'perTradeCap':{'type':'object','description':'Sell-token caps in token units. An absent token cannot be sold. Output tokens use the server allowlist.','additionalProperties':{'type':'string','pattern':r'^[0-9]{1,78}(\.[0-9]{1,18})?$'}},'routing':{'type':'string','enum':['best','split','competition'],'description':'Must match the configured server routing.'}}},
+ 'Policy':{'type':'object','required':['id','version','revoked','configuration'],'properties':{'id':{'type':'string'},'version':{'type':'integer','minimum':1},'revoked':{'type':'boolean'},'configuration':{'$ref':'#/components/schemas/PolicyConfiguration'}}},
+ 'IntentRequest':{'type':'object','additionalProperties':False,'required':['action','tokenIn','tokenOut','amount'],'properties':{'action':{'type':'string','enum':['swap','wrap','transfer'],'description':'Other actions receive a rejected preflight decision; only swap and wrap can execute.'},'tokenIn':{'type':'string'},'tokenOut':{'type':'string'},'amount':{'type':'string','pattern':r'^[0-9]{1,78}(\.[0-9]{1,18})?$'},'slippageBps':{'type':'integer','minimum':0,'maximum':10000}}},
+ 'PolicyDecision':{'type':'object','required':['policyId','policyVersion','allowed','reasons','stage','enforcement','marketQuoteChecked','walletAuthorizationRequired'],'properties':{'policyId':{'type':'string'},'policyVersion':{'type':'integer'},'allowed':{'type':'boolean'},'reasons':{'type':'array','items':{'type':'string'}},'stage':{'const':'preflight'},'enforcement':{'const':'application'},'marketQuoteChecked':{'const':False},'walletAuthorizationRequired':{'const':True}}},
+ 'Session':{'type':'object','required':['id','policyId','expiresAt'],'properties':{'id':{'type':'string'},'policyId':{'type':'string'},'expiresAt':{'type':'integer','description':'Unix seconds'}}},
+ 'SwapIntent':{'type':'object','required':['tokenIn','tokenOut','amountIn','minAmountOut','nonce','deadline','allowPartialFill'],'properties':{**{k:{'type':'string','pattern':'^0x[0-9a-fA-F]{40}$'} for k in ['tokenIn','tokenOut']},**{k:{'type':'string','pattern':'^[0-9]{1,78}$'} for k in ['amountIn','minAmountOut','nonce']},'deadline':{'type':'integer'},'allowPartialFill':{'type':'boolean'}}},
+ 'Simulation':{'type':'object','required':['received','tokenOut','minOut','route','reasons'],'properties':{'received':{'type':['string','null']},'tokenOut':{'type':'string'},'minOut':{'type':'string'},'route':{'type':'string'},'reasons':{'type':'array','items':{'type':'string'}}}},
+ 'Draft':{'type':'object','required':['id','wallet','intent','deadline'],'properties':{**{k:{'type':'string'} for k in ['id','tokenIn','tokenOut','amountIn','minOut','quotedOut','route','slippage','domain','wallet']},'partial':{'type':'boolean'},'deadline':{'type':'integer'},'intent':{'$ref':'#/components/schemas/SwapIntent'}}},
+ 'Trade':{'type':'object','description':'Existing Store.Trade record. txHash can contain comma-separated leg transaction hashes.','properties':{**{k:{'type':['string','null']} for k in ['tokenIn','tokenOut','amountIn','route','quotedOut','minAmountOut','realizedOut','nonce','txHash','reasons','wallet']},'id':{'type':'integer'},'createdAt':{'type':'string','format':'date-time'},'status':{'type':'string'}}},
+ 'ExecutionRecord':{'type':'object','required':['recordType','chainId','settlementStatus'],'properties':{'recordType':{'const':'application'},'chainId':{'const':31337},'settlementStatus':{'type':'string'},'trade':{'$ref':'#/components/schemas/Trade'},'message':{'type':'string'}}},
+ 'IntentResource':{'type':'object','required':['id','policyId','policyVersion','status','wallet','draft'],'properties':{'id':{'type':'string'},'policyId':{'type':'string'},'policyVersion':{'type':'integer'},'status':{'enum':['DRAFT','AUTHORIZED','EXECUTING','FILLED','PARTIAL','BLOCKED','UNKNOWN']},'wallet':{'type':'string'},'draft':{'$ref':'#/components/schemas/Draft'},'simulation':{'$ref':'#/components/schemas/Simulation'},'execution':{'$ref':'#/components/schemas/ExecutionRecord'}}},
+ 'AuthorizationPayload':{'type':'object','required':['domain','types','primaryType','message'],'properties':{'domain':{'type':'object','properties':{'name':{'const':'AgentWallet'},'version':{'const':'1'},'chainId':{'const':31337}}},'types':{'type':'object','additionalProperties':{'type':'array','items':{'type':'object','required':['name','type'],'properties':{'name':{'type':'string'},'type':{'type':'string'}}}}},'primaryType':{'const':'SwapIntent'},'message':{'$ref':'#/components/schemas/SwapIntent'}}},
+ 'Capabilities':{'type':'object','properties':{'analyticsEnabled':{'type':'boolean'},'environment':{'const':'sandbox'},'chainId':{'const':31337},'policyEnforcement':{'const':'application'},'walletAuthorization':{'const':'external_eip712_signature'},**{k:{'type':'array','items':{'type':'string'}} for k in ['supported','unavailable','executionProviders']},'tokens':{'type':'object','additionalProperties':{'type':'object','properties':{'address':{'type':'string'},'decimals':{'type':'integer'}}}},'routing':{'enum':['best','split','competition']}}}
+}
+S['ChainTransactionEvidence']={
+ 'type':'object','additionalProperties':False,
+ 'required':['transactionHash','from','to','operation','status','blockHash','blockNumber','gasUsed'],
+ 'properties':{
+  'transactionHash':{'type':'string','pattern':'^0x[0-9a-fA-F]{64}$'},
+  'from':{'type':['string','null'],'pattern':'^0x[0-9a-fA-F]{40}$'},
+  'to':{'type':['string','null'],'pattern':'^0x[0-9a-fA-F]{40}$'},
+  'operation':{'enum':['approval','execution','unknown']},
+  'status':{'enum':['success','reverted','pending_or_unavailable']},
+  'blockHash':{'type':['string','null'],'pattern':'^0x[0-9a-fA-F]{64}$'},
+  'blockNumber':{'type':['string','null'],'pattern':'^[0-9]+$'},
+  'gasUsed':{'type':['string','null'],'pattern':'^[0-9]+$'}}}
+S['ChainEvidence']={
+ 'type':'object','additionalProperties':False,
+ 'description':'Historical RPC observations, not independently verified proofs. Includes observed approval, execution and cleanup transactions. A gas total is present only when every observed transaction has a mined receipt. Missing evidence never establishes that a transaction was not submitted.',
+ 'required':['source','chainId','observedAt','coverage','completeness','gasUsed','transactions'],
+ 'properties':{
+  'source':{'const':'rpc'},'chainId':{'const':31337},'observedAt':{'type':'string','format':'date-time'},
+  'coverage':{'const':'observed_transactions'},'completeness':{'enum':['complete','partial','unavailable']},
+  'gasUsed':{'type':['string','null'],'pattern':'^[0-9]+$'},
+  'transactions':{'type':'array','items':{'$ref':'#/components/schemas/ChainTransactionEvidence'}}}}
+S['ExecutionRecord']['properties']['chainEvidence']={'$ref':'#/components/schemas/ChainEvidence'}
+ref=lambda name:{'$ref':'#/components/schemas/'+name}
+obj=lambda props,required=None:{'type':'object','additionalProperties':False,'required':list(props) if required is None else required,'properties':props}
+paths={}
+def add(path,method,operation,description,response,request=None,scope=None,idempotent=False):
+ x={'operationId':operation,'summary':description,'security':[] if scope is None else [{'bearerAuth':[]}],'responses':{'200':{'description':'Success','headers':{'X-Request-ID':{'schema':{'type':'string'}}},'content':{'application/json':{'schema':response}}},**{str(n):{'description':d,'content':{'application/json':{'schema':ref('Error')}}} for n,d in [(400,'Invalid request'),(401,'Missing or expired credential'),(403,'Scope or origin denied'),(404,'Resource not found'),(409,'State, policy or idempotency conflict'),(410,'Session reference expired or redeemed'),(413,'Request too large'),(429,'Rate limited'),(502,'Unknown settlement or provider failure'),(503,'Backend unavailable')]}}}
+ if scope:x['description']='Requires scope `'+scope+'`. Tenant ownership is checked independently.'
+ params=[]
+ if '{id}' in path:params.append({'in':'path','name':'id','required':True,'schema':{'type':'string','maxLength':80}})
+ if idempotent:params.append({'in':'header','name':'Idempotency-Key','required':True,'schema':{'type':'string','pattern':'^[A-Za-z0-9._:-]{8,128}$'},'description':'Persisted per tenant/path/key. Do not change keys to retry an ambiguous execution.'})
+ if params:x['parameters']=params
+ if request is not None:x['requestBody']={'required':True,'content':{'application/json':{'schema':request}}}
+ paths.setdefault('/v1'+path,{})[method]=x
+add('/analytics/events','post','recordAnalyticsEvent','Optional name-only aggregate event; disabled by default',obj({'accepted':{'type':'boolean'}}),obj({'event':{'enum':['landing_page_view','policy_playground_started','developer_mode_opened','sdk_example_copied','api_access_requested']}}))
+add('/health','get','health','Application liveness; does not assert RPC readiness',obj({'status':{'const':'ok'},'version':{'const':'v1'},'environment':{'const':'sandbox'},'chainReadiness':{'const':'not_checked'}}))
+add('/networks','get','networks','Configured sandbox chain',obj({'networks':{'type':'array','items':obj({'chainId':{'const':31337},'name':{'type':'string'},'production':{'const':False}})}}))
+add('/capabilities','get','capabilities','Implemented capabilities and unavailable features',ref('Capabilities'))
+add('/openapi.json','get','openapi','This API specification',{'type':'object'})
+add('/sandbox/sessions','post','createSandboxSession','Create an isolated policy-locked fork session',obj({'session':ref('Session'),'redirectUrl':{'type':'string','format':'uri'},'referenceExpiresIn':{'const':300},'mode':{'const':'policy_locked'}}),obj({'policy':ref('PolicyConfiguration')}))
+add('/sandbox/sessions/claim','post','claimSandboxSession','Redeem a reference once; reference expires in five minutes',obj({'session':ref('Session'),'token':{'type':'string','description':'Policy-locked session credential. Wallet signatures still required. Keep out of logs and URLs.'},'scopes':{'type':'array','items':{'type':'string'}}}),obj({'reference':{'type':'string','pattern':'^[a-f0-9]{64}$'}}))
+add('/policies','post','createPolicy','Create tenant policy',ref('Policy'),ref('PolicyConfiguration'),'policies:write',True)
+add('/policies/{id}','get','getPolicy','Read a tenant policy',ref('Policy'),scope='policies:read')
+add('/policies/{id}','patch','updatePolicy','Replace policy configuration using optimistic concurrency',ref('Policy'),obj({'version':{'type':'integer','minimum':1},'configuration':ref('PolicyConfiguration')}),'policies:write',True)
+add('/policies/{id}/revoke','post','revokePolicy','Revoke policy and invalidate future intent admission',ref('Policy'),obj({'version':{'type':'integer','minimum':1}}),'policies:write',True)
+add('/policies/{id}/evaluate','post','evaluatePolicy','Read-only policy preflight; no market quote or wallet authorization',ref('PolicyDecision'),obj({'intent':ref('IntentRequest')}),'policies:evaluate')
+add('/intents','post','createIntent','Draft an external-wallet swap or wrap on the fork',ref('IntentResource'),obj({'policyId':{'type':'string'},'wallet':{'type':'string','pattern':'^0x[0-9a-fA-F]{40}$'},'intent':ref('IntentRequest')}),'intents:write',True)
+add('/intents/{id}','get','getIntent','Read intent and execution status',ref('IntentResource'),scope='intents:read')
+add('/intents/{id}/simulate','post','simulateIntent','Dry run the original draft through WalletService',ref('Simulation'),obj({}),'intents:simulate',True)
+add('/intents/{id}/authorize','post','authorizeIntent','Prepare EIP-712 payload or submit the named wallet signature',{'oneOf':[obj({'id':{'type':'string'},'wallet':{'type':'string'},'status':{'type':'string'},'typedData':ref('AuthorizationPayload')}),obj({'id':{'type':'string'},'status':{'const':'AUTHORIZED'}})]},obj({'signature':{'type':'string','pattern':'^0x[0-9a-fA-F]{130}$'}},[]),'intents:authorize',True)
+add('/intents/{id}/execute','post','executeIntent','Execute once; never blindly retry a financial mutation',ref('IntentResource'),obj({}),'intents:execute',True)
+add('/executions','get','listExecutions','List tenant application execution records',obj({'items':{'type':'array','items':ref('IntentResource')},'offset':{'type':'integer'},'limit':{'type':'integer'},'hasMore':{'type':'boolean'}}),scope='executions:read')
+paths['/v1/executions']['get']['parameters']=[{'in':'query','name':'offset','schema':{'type':'integer','minimum':0,'maximum':1000000,'default':0}},{'in':'query','name':'limit','schema':{'type':'integer','minimum':1,'maximum':100,'default':20}}]
+for path in ['/executions/{id}','/executions/{id}/receipt']:add(path,'get','getReceipt' if path.endswith('receipt') else 'getExecution','Read tenant application record and captured RPC transaction evidence',ref('IntentResource'),scope='executions:read')
+spec={'openapi':'3.1.0','info':{'title':'Mandate Sandbox Developer API','version':'1.0.0','description':'Fork-only adapters to existing services. No production wallet support, tenant orders, daily/USD accounting or cryptographically verifiable receipts. Sessions are policy-locked; execution requires the external wallet signature. All requests are limited to 64 KiB. Public traffic is limited to 20/min/address and credentials to 120/min/tenant in one process.'},'servers':[{'url':'http://localhost:8080','description':'Local backend; configure deployment before public use.'}],'security':[{'bearerAuth':[]}],'paths':paths,'components':{'securitySchemes':{'bearerAuth':{'type':'http','scheme':'bearer','description':'Provisioned scoped API credential or policy-locked session credential. Never a wallet key.'}},'schemas':S}}
+with open('src/main/resources/static/developer-openapi.json','w') as f:json.dump(spec,f,indent=2);f.write('\n')

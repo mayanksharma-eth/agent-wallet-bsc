@@ -1,0 +1,186 @@
+package com.agentwallet;
+
+import com.agentwallet.WalletProperties.Policy;
+import com.agentwallet.WalletService.SwapDraft;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Supplier;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+/** Durable ownership and admission records. Never stores API keys or session references. */
+@Repository
+public class DeveloperStore {
+    public record PolicyView(String id, int version, boolean revoked, Policy configuration) {
+        // Token amounts remain exact across JavaScript JSON decoding.
+        @com.fasterxml.jackson.annotation.JsonGetter("configuration")
+        public Map<String,Object> jsonConfiguration() {
+            var caps = new java.util.LinkedHashMap<String,String>();
+            configuration.perTradeCap().forEach((k,v) -> caps.put(k,v.toPlainString()));
+            return Map.of("maxSlippageBps",configuration.maxSlippageBps(),"perTradeCap",caps,"routing",configuration.routing());
+        }
+    }
+    public record SessionView(String id, String policyId, long expiresAt) {}
+    public record Handoff(String reference, SessionView session) {}
+    public record Claimed(String token, SessionView session) {}
+    public record IntentRow(String id, String tenant, String policyId, int policyVersion, String wallet,
+                            SwapDraft draft, String status, String signature, String simulation, String execution) {}
+    private final JdbcClient db;
+    private final ObjectMapper json;
+    private final SecureRandom random = new SecureRandom();
+
+    public DeveloperStore(JdbcClient db, ObjectMapper json) { this.db = db; this.json = json; }
+    static long now() { return Instant.now().getEpochSecond(); }
+    static String id() { return java.util.UUID.randomUUID().toString(); }
+    String secret() { byte[] bytes = new byte[32]; random.nextBytes(bytes); return HexFormat.of().formatHex(bytes); }
+    public static String hash(String value) {
+        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8))); }
+        catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    }
+    String encode(Object value) {
+        try { return json.writeValueAsString(value); }
+        catch (JsonProcessingException e) { throw new IllegalStateException("cannot encode resource", e); }
+    }
+    <T> T decode(String body, Class<T> type) {
+        try { return json.readValue(body, type); }
+        catch (JsonProcessingException e) { throw new IllegalStateException("cannot decode resource", e); }
+    }
+    PolicyView createPolicy(String tenant, Policy configuration) {
+        String id = id();
+        db.sql("INSERT INTO developer_policies(id,tenant,version,body,created_at) VALUES(?,?,1,?,?)")
+                .params(id, tenant, encode(configuration), now()).update();
+        return policy(tenant, id);
+    }
+    PolicyView policy(String tenant, String id) {
+        return db.sql("SELECT * FROM developer_policies WHERE tenant=? AND id=?").params(tenant, id)
+                .query((r, n) -> new PolicyView(r.getString("id"), r.getInt("version"), r.getBoolean("revoked"),
+                        decode(r.getString("body"), Policy.class))).optional().orElseThrow(DeveloperApiException::notFound);
+    }
+    PolicyView updatePolicy(String tenant, String id, int version, Policy configuration, boolean revoke) {
+        int changed = db.sql("UPDATE developer_policies SET body=?, revoked=?, version=version+1 WHERE tenant=? AND id=? AND version=? AND revoked=FALSE")
+                .params(encode(configuration), revoke, tenant, id, version).update();
+        if (changed == 0) throw new DeveloperApiException(409, "POLICY_CHANGED", "Policy changed or was revoked; fetch it before updating.");
+        return policy(tenant, id);
+    }
+    synchronized Handoff createSession(Policy configuration) {
+        if (db.sql("SELECT count(*) FROM sandbox_sessions WHERE expires>?").param(now()).query(Integer.class).single() >= 10000)
+            throw new DeveloperApiException(503,"SANDBOX_CAPACITY","Sandbox session capacity reached; try again later.");
+        String id = id(), tenant = "sandbox:" + id, reference = secret();
+        PolicyView p = createPolicy(tenant, configuration);
+        long expires = now() + 3600;
+        db.sql("INSERT INTO sandbox_sessions(id,reference_hash,reference_expires,expires,policy_id) VALUES(?,?,?,?,?)")
+                .params(id, hash(reference), now() + 300, expires, p.id()).update();
+        return new Handoff(reference, new SessionView(id, p.id(), expires));
+    }
+    Claimed claim(String reference) {
+        if (reference == null || !reference.matches("[a-f0-9]{64}")) throw DeveloperApiException.notFound();
+        String token = secret();
+        int changed = db.sql("UPDATE sandbox_sessions SET redeemed=TRUE,credential_hash=? WHERE reference_hash=? AND redeemed=FALSE AND reference_expires>? AND expires>?")
+                .params(hash(token), hash(reference), now(), now()).update();
+        if (changed == 0) throw new DeveloperApiException(410, "SESSION_EXPIRED", "The sandbox link expired or was already used. Create a new session.");
+        return new Claimed(token, session(hash(token)).orElseThrow(DeveloperApiException::notFound));
+    }
+    Optional<SessionView> session(String credentialHash) {
+        return db.sql("SELECT * FROM sandbox_sessions WHERE credential_hash=? AND redeemed=TRUE AND expires>?")
+                .params(credentialHash, now()).query((r,n) -> new SessionView(r.getString("id"), r.getString("policy_id"), r.getLong("expires"))).optional();
+    }
+    void insertIntent(String tenant, PolicyView p, SwapDraft draft) {
+        db.sql("INSERT INTO developer_intents(id,tenant,policy_id,policy_version,wallet,body,status,created_at) VALUES(?,?,?,?,?,?,'DRAFT',?)")
+                .params(draft.id(), tenant, p.id(), p.version(), draft.wallet(), encode(draft), now()).update();
+    }
+    private IntentRow row(java.sql.ResultSet r) throws java.sql.SQLException {
+        return new IntentRow(r.getString("id"), r.getString("tenant"), r.getString("policy_id"), r.getInt("policy_version"),
+                r.getString("wallet"), decode(r.getString("body"), SwapDraft.class), r.getString("status"),
+                r.getString("signature"), r.getString("simulation"), r.getString("execution"));
+    }
+    IntentRow intent(String tenant, String id) {
+        return db.sql("SELECT * FROM developer_intents WHERE tenant=? AND id=?").params(tenant, id)
+                .query((r,n) -> row(r)).optional().orElseThrow(DeveloperApiException::notFound);
+    }
+    List<IntentRow> executions(String tenant, long offset, int limit) {
+        return db.sql("SELECT * FROM developer_intents WHERE tenant=? AND status IN ('EXECUTING','FILLED','PARTIAL','BLOCKED','FAILED','UNKNOWN') ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?")
+                .params(tenant, limit, offset).query((r,n) -> row(r)).list();
+    }
+    void simulated(IntentRow row, Object simulation) {
+        int changed = db.sql("UPDATE developer_intents SET simulation=? WHERE tenant=? AND id=? AND status IN ('DRAFT','AUTHORIZED')")
+                .params(encode(simulation), row.tenant(), row.id()).update();
+        if (changed == 0) throw new DeveloperApiException(409, "INTENT_STATE", "Intent is already being executed.");
+    }
+    void authorize(IntentRow row, String signature) {
+        int changed = db.sql("UPDATE developer_intents SET signature=?,status='AUTHORIZED' WHERE tenant=? AND id=? AND status IN ('DRAFT','AUTHORIZED')")
+                .params(signature, row.tenant(), row.id()).update();
+        if (changed == 0) throw new DeveloperApiException(409, "INTENT_STATE", "Intent cannot be authorized in its current state.");
+    }
+    void start(IntentRow row) {
+        int changed = db.sql("UPDATE developer_intents SET status='EXECUTING' WHERE tenant=? AND id=? AND status='AUTHORIZED' AND signature IS NOT NULL")
+                .params(row.tenant(), row.id()).update();
+        if (changed == 0) throw new DeveloperApiException(409, "EXECUTION_STARTED", "Execution already started or requires a wallet signature. Retrieve its status; do not resubmit.");
+    }
+    void finish(IntentRow row, String status, Object execution) {
+        db.sql("UPDATE developer_intents SET status=?,execution=?,signature=NULL WHERE tenant=? AND id=?")
+                .params(status, encode(execution), row.tenant(), row.id()).update();
+    }
+    void observedEvidence(IntentRow row, ExecutionEvidence.Snapshot evidence) {
+        var execution = Map.of("recordType", "application", "chainId", evidence.chainId(),
+                "settlementStatus", "EXECUTING", "chainEvidence", evidence);
+        db.sql("UPDATE developer_intents SET execution=? WHERE tenant=? AND id=? AND status='EXECUTING'")
+                .params(encode(execution), row.tenant(), row.id()).update();
+    }
+    PolicyView activePolicy(IntentRow row) {
+        PolicyView p = policy(row.tenant(), row.policyId());
+        if (p.revoked() || p.version() != row.policyVersion())
+            throw new DeveloperApiException(409, "POLICY_CHANGED", "Policy was changed or revoked after drafting; create a new intent.");
+        if (row.draft().deadline() <= now()) throw new DeveloperApiException(409, "INTENT_EXPIRED", "Intent expired; create a new one.");
+        return p;
+    }
+    boolean developerIntent(String id) {
+        return db.sql("SELECT count(*) FROM developer_intents WHERE id=?").param(id)
+                .query(Integer.class).single() != 0;
+    }
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 60000)
+    public void expireSessions() {
+        db.sql("UPDATE developer_intents SET signature=NULL WHERE status IN ('DRAFT','AUTHORIZED') AND created_at<?").param(now()-600).update();
+        db.sql("DELETE FROM developer_policies WHERE tenant IN (SELECT CONCAT('sandbox:',id) FROM sandbox_sessions WHERE expires<=?)").param(now()).update();
+        db.sql("DELETE FROM sandbox_sessions WHERE expires<=?").param(now()).update();
+    }
+    /** Called by the original WalletService, even for attempts through legacy REST/MCP. */
+    Policy executionPolicy(SwapIntent intent, String wallet, boolean developerAdmission) {
+        var record = db.sql("SELECT * FROM developer_intents WHERE id=?").param(intent.nonce().toString())
+                .query((r,n) -> row(r)).optional();
+        if (record.isEmpty()) { if(developerAdmission) throw DeveloperApiException.notFound(); return null; }
+        IntentRow row = record.get();
+        if (!developerAdmission || !"EXECUTING".equals(row.status()) || !row.draft().intent().equals(intent) || !row.wallet().equalsIgnoreCase(wallet))
+            throw new DeveloperApiException(409, "INTENT_BOUND", "This intent must execute through its authenticated developer API lifecycle.");
+        return activePolicy(row).configuration();
+    }
+    /** Reserve before mutation. In-flight/ambiguous requests stay reserved across restarts. */
+    Object idempotent(String tenant, String path, String key, Object request, Supplier<Object> work) {
+        if (key == null || !key.matches("[A-Za-z0-9._:-]{8,128}"))
+            throw new DeveloperApiException(400, "IDEMPOTENCY_REQUIRED", "Supply an Idempotency-Key of 8–128 letters, digits, dots, colons, underscores or hyphens.");
+        String keyHash = hash(key), requestHash = hash(encode(request));
+        try {
+            db.sql("INSERT INTO developer_idempotency(tenant,path,key_hash,request_hash,created_at) VALUES(?,?,?,?,?)")
+                    .params(tenant, path, keyHash, requestHash, now()).update();
+        } catch (DuplicateKeyException e) {
+            var previous = db.sql("SELECT request_hash,response FROM developer_idempotency WHERE tenant=? AND path=? AND key_hash=?")
+                    .params(tenant, path, keyHash).query((r,n) -> Map.of("hash", r.getString(1), "response", Optional.ofNullable(r.getString(2)))).single();
+            if (!requestHash.equals(previous.get("hash"))) throw new DeveloperApiException(409, "IDEMPOTENCY_CONFLICT", "This key was already used with a different request.");
+            @SuppressWarnings("unchecked") var response = (Optional<String>) previous.get("response");
+            if (response.isEmpty()) throw new DeveloperApiException(409, "REQUEST_IN_PROGRESS", "The request is in progress or its outcome is unknown. Retrieve resource status before retrying.");
+            return decode(response.get(), Object.class);
+        }
+        Object result = work.get();
+        db.sql("UPDATE developer_idempotency SET response=? WHERE tenant=? AND path=? AND key_hash=?")
+                .params(encode(result), tenant, path, keyHash).update();
+        return result;
+    }
+}

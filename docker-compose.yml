@@ -17,6 +17,10 @@ services:
       OWNER_TOKEN: "${OWNER_TOKEN:?set OWNER_TOKEN in .env (the password for policy changes)}"
       API_KEY_RESEND: ${API_KEY_RESEND:-}   # the waitlist form; without it, the form says it is not configured
       CHAT_PER_MINUTE: ${CHAT_PER_MINUTE:-4}
+      MANDATE_ANALYTICS_ENABLED: ${MANDATE_ANALYTICS_ENABLED:-false}
+      MANDATE_API_KEYS: ${MANDATE_API_KEYS:-[]}
+      MANDATE_ALLOWED_ORIGINS: ${MANDATE_ALLOWED_ORIGINS:-https://www.mandate.fund,https://mandate.fund,https://demo.mandate.fund}
+      MANDATE_SANDBOX_URL: ${MANDATE_SANDBOX_URL:-https://demo.mandate.fund}
     volumes:
       - app-data:/app/data
     depends_on: [anvil]

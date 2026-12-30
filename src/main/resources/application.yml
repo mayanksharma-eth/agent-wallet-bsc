@@ -1,6 +1,8 @@
 server:
   address: 127.0.0.1   # unauthenticated wallet API: localhost only (demo/chat-demo.sh tunnels it for the fork-only chat demo)
   port: 8080
+  tomcat:
+    connection-timeout: 15s
   forward-headers-strategy: native   # behind Caddy or cloudflared, the visitor's address comes from X-Forwarded-For
 
 spring:
@@ -119,3 +121,10 @@ wallet:
       - "0x7f51c8AaA6B0599aBd16674e2b17FEc7a9f674A1"   # PancakeSwap V3 CAKE/USDT 0.25%  (~2.7M CAKE + 450k USDT)
       - "0x92b7807bF19b7DDdf89b706143896d05228f3121"   # PancakeSwap V3 USDT/USDC 0.01%  (~29M USDT + 2.7M USDC)
       - "0x4f31Fa980a675570939B737Ebdde0471a4Be40Eb"   # PancakeSwap V3 USDT/USDC 0.05%  (~20M USDT + 16M USDC)
+
+# Developer credentials are SHA-256 digests, never wallet keys. Empty = no external API access.
+mandate:
+  analytics-enabled: ${MANDATE_ANALYTICS_ENABLED:false}
+  api-keys: ${MANDATE_API_KEYS:[]}
+  allowed-origins: ${MANDATE_ALLOWED_ORIGINS:}
+  sandbox-url: ${MANDATE_SANDBOX_URL:https://demo.mandate.fund}

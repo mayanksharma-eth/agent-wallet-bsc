@@ -5,3 +5,6 @@ config
 .git
 demo
 docs
+
+sdk/node_modules
+sdk/dist

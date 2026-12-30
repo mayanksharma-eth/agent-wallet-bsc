@@ -39,17 +39,23 @@ public class PolicyEngine {
     }
 
     /** routing may be left out: it then stays as it was. */
-    private Policy validated(Policy p, String routing) {
+    public Policy validated(Policy p, String routing) {
         if (p == null || p.perTradeCap() == null) throw new IllegalArgumentException("maxSlippageBps and perTradeCap are required");
         if (p.maxSlippageBps() < 0 || p.maxSlippageBps() > 10_000) {
             throw new IllegalArgumentException("maxSlippageBps must be between 0 and 10000");
         }
+        if (p.perTradeCap().size() > props.tokens().size() + 1) throw new IllegalArgumentException("too many token caps");
         var caps = new LinkedHashMap<String, BigDecimal>();
         p.perTradeCap().forEach((token, cap) -> {
             String symbol = "BNB".equalsIgnoreCase(token) ? "BNB" : props.symbol(token);   // BNB: the most wrapped into WBNB per trade
             if (symbol == null) throw new IllegalArgumentException(token + " is not on the token allowlist");
             if (cap == null || cap.signum() < 0) throw new IllegalArgumentException("the cap for " + symbol + " must be zero or more");
-            caps.put(symbol, cap);
+            int decimals = "BNB".equals(symbol) ? 18 : props.tokens().get(symbol).decimals();
+            if (cap.precision() > 78 || cap.scale() > decimals || cap.scale() < -78)
+                throw new IllegalArgumentException("the cap for " + symbol + " exceeds token precision or uint256 range");
+            if (cap.movePointRight(decimals).toBigIntegerExact().bitLength() > 256)
+                throw new IllegalArgumentException("the cap for " + symbol + " exceeds uint256 range");
+            if (caps.putIfAbsent(symbol, cap) != null) throw new IllegalArgumentException("duplicate cap for " + symbol);
         });
         String r = p.routing() == null ? routing : p.routing().trim().toLowerCase();
         if (!Solver.ROUTING.contains(r)) throw new IllegalArgumentException("routing must be one of " + Solver.ROUTING);
@@ -63,8 +69,12 @@ public class PolicyEngine {
      * @return reasons to block; empty means allowed
      */
     public List<String> check(SwapIntent intent, BigInteger quotedOut, long now, boolean nonceUsed) {
+        return check(current, intent, quotedOut, now, nonceUsed);
+    }
+
+    /** Evaluates an explicit policy without changing the shared demo policy. */
+    public List<String> check(Policy policy, SwapIntent intent, BigInteger quotedOut, long now, boolean nonceUsed) {
         var reasons = new ArrayList<String>();
-        Policy policy = current;
         boolean wrap = SwapIntent.NATIVE.equalsIgnoreCase(intent.tokenIn());
         String in = wrap ? "BNB" : props.symbol(intent.tokenIn());
         String out = props.symbol(intent.tokenOut());

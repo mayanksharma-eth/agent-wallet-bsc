@@ -1,0 +1,361 @@
+/** Mandate's sandbox API. Application credentials never replace wallet signatures. */
+export interface PolicyConfiguration {
+  maxSlippageBps: number;
+  perTradeCap: Record<string, string>;
+  routing?: "best" | "split" | "competition";
+}
+export interface Policy {
+  id: string;
+  version: number;
+  revoked: boolean;
+  configuration: PolicyConfiguration;
+}
+export interface Intent {
+  action: "swap" | "wrap";
+  tokenIn: string;
+  tokenOut: string;
+  amount: string;
+  slippageBps?: number;
+}
+export type EvaluationIntent = Omit<Intent, "action"> & { action: Intent["action"] | "transfer" };
+export interface PolicyDecision {
+  policyId: string;
+  policyVersion: number;
+  allowed: boolean;
+  reasons: string[];
+  stage: "preflight";
+  enforcement: "application";
+  marketQuoteChecked: false;
+  walletAuthorizationRequired: true;
+}
+export interface SimulationResult { received: string | null; tokenOut: string; minOut: string; route: string; reasons: string[] }
+export type ExecutionStatus = "DRAFT" | "AUTHORIZED" | "EXECUTING" | "FILLED" | "PARTIAL" | "BLOCKED" | "UNKNOWN";
+export interface SwapIntent {
+  tokenIn: string; tokenOut: string; amountIn: string; minAmountOut: string;
+  nonce: string; deadline: number; allowPartialFill: boolean;
+}
+export interface SwapDraft {
+  id: string; tokenIn: string; tokenOut: string; amountIn: string;
+  minOut: string; quotedOut: string; route: string; slippage: string;
+  partial: boolean; deadline: number; domain: string; intent: SwapIntent; wallet: string;
+}
+export interface Trade {
+  id: number; createdAt: string; status: string; tokenIn: string; tokenOut: string;
+  amountIn: string; route: string | null; quotedOut: string | null; minAmountOut: string;
+  realizedOut: string | null; nonce: string; txHash: string | null; reasons: string; wallet: string;
+}
+export interface ChainTransactionEvidence {
+  transactionHash: string; from: string | null; to: string | null;
+  operation: "approval" | "execution" | "unknown";
+  status: "success" | "reverted" | "pending_or_unavailable";
+  blockHash: string | null; blockNumber: string | null; gasUsed: string | null;
+}
+export interface ChainEvidence {
+  source: "rpc"; chainId: 31337; observedAt: string; coverage: "observed_transactions";
+  completeness: "complete" | "partial" | "unavailable";
+  gasUsed: string | null; transactions: ChainTransactionEvidence[];
+}
+export interface ExecutionRecord {
+  recordType: "application"; chainId: 31337; settlementStatus: string;
+  trade?: Trade; message?: string; chainEvidence?: ChainEvidence;
+}
+export interface IntentResource {
+  id: string; policyId: string; policyVersion: number; status: ExecutionStatus; wallet: string;
+  draft: SwapDraft; simulation?: SimulationResult; execution?: ExecutionRecord;
+}
+export interface AuthorizationPayload {
+  domain: { name: "AgentWallet"; version: "1"; chainId: 31337 };
+  primaryType: "SwapIntent";
+  types: Record<string, { name: string; type: string }[]>;
+  message: SwapIntent;
+}
+export interface PreparedAuthorization { id: string; wallet: string; typedData: AuthorizationPayload; status: ExecutionStatus }
+export interface WalletAdapter {
+  getAddress(): Promise<string>;
+  signAuthorization(payload: AuthorizationPayload): Promise<string>;
+}
+export interface PolicyEngine { evaluate(input: { policyId: string; intent: EvaluationIntent }): Promise<PolicyDecision> }
+/** Submit a signature already produced by the named wallet. No server signing method exists. */
+export interface ExecutionAdapter {
+  simulate(id: string): Promise<SimulationResult>;
+  submitAuthorization(id: string, signature: string): Promise<{ id: string; status: "AUTHORIZED" }>;
+  execute(id: string): Promise<IntentResource>;
+}
+export interface Session { id: string; policyId: string; expiresAt: number }
+export interface Capabilities {
+  environment: "sandbox"; chainId: 31337; policyEnforcement: "application";
+  walletAuthorization: "external_eip712_signature"; supported: string[]; unavailable: string[];
+  tokens: Record<string, { address: string; decimals: number }>; executionProviders: string[];
+  routing: "best" | "split" | "competition";
+  analyticsEnabled: boolean;
+}
+export interface Page<T> { items: T[]; offset: number; limit: number; hasMore: boolean }
+export interface MandateOptions {
+  apiKey?: string;
+  environment: "sandbox";
+  baseUrl?: string;
+  timeoutMs?: number;
+  /** GET requests only; mutations are never automatically retried. */
+  maxReadRetries?: number;
+  fetch?: typeof globalThis.fetch;
+}
+export interface MutationOptions { idempotencyKey?: string }
+export class MandateError extends Error {
+  constructor(message: string, readonly code: string, readonly status?: number, readonly requestId?: string,
+              readonly retryAfterSeconds?: number) { super(message); this.name = "MandateError"; }
+}
+function invalid(message: string): never { throw new MandateError(message, "INVALID_REQUEST"); }
+function record(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new MandateError("Invalid API response", "INVALID_RESPONSE");
+  return value as Record<string, unknown>;
+}
+function requireString(value: unknown): string {
+  if (typeof value !== "string") throw new MandateError("Invalid API response string", "INVALID_RESPONSE");
+  return value;
+}
+function requireInteger(value: unknown): number {
+  if (!Number.isSafeInteger(value)) throw new MandateError("Invalid API response integer", "INVALID_RESPONSE");
+  return value as number;
+}
+function requireBoolean(value: unknown): boolean {
+  if (typeof value !== "boolean") throw new MandateError("Invalid API response boolean", "INVALID_RESPONSE");
+  return value;
+}
+function stringArray(value: unknown): string[] {
+  if (!Array.isArray(value) || !value.every(x => typeof x === "string")) throw new MandateError("Invalid API response list", "INVALID_RESPONSE");
+  return value;
+}
+function decimal(value: unknown, name: string): asserts value is string {
+  if (typeof value !== "string" || !/^[0-9]{1,78}(\.[0-9]{1,18})?$/.test(value)) invalid(`${name} must be a decimal string in token units`);
+}
+function config(input: PolicyConfiguration): PolicyConfiguration {
+  if (!input || !Number.isInteger(input.maxSlippageBps) || input.maxSlippageBps < 0 || input.maxSlippageBps > 10000) invalid("maxSlippageBps must be 0–10000");
+  if (!input.perTradeCap || typeof input.perTradeCap !== "object" || Array.isArray(input.perTradeCap)) invalid("perTradeCap is required");
+  if (Object.keys(input).some(k => !["maxSlippageBps", "perTradeCap", "routing"].includes(k))) invalid("Unsupported policy field");
+  for (const [token, amount] of Object.entries(input.perTradeCap)) { if (!token || token.length > 42) invalid("Invalid token"); decimal(amount, token); }
+  if (input.routing !== undefined && !["best", "split", "competition"].includes(input.routing)) invalid("Unsupported routing");
+  return input;
+}
+function intent<T extends EvaluationIntent>(input: T, evaluation = false): T {
+  if (!input || !(evaluation ? ["swap", "wrap", "transfer"] : ["swap", "wrap"]).includes(input.action) || typeof input.tokenIn !== "string" || typeof input.tokenOut !== "string") invalid("Invalid intent");
+  if (Object.keys(input).some(k => !["action", "tokenIn", "tokenOut", "amount", "slippageBps"].includes(k))) invalid("Unsupported intent field");
+  decimal(input.amount, "amount");
+  if (BigInt(input.amount.replace(".", "")) === 0n) invalid("amount must be positive");
+  if (input.slippageBps !== undefined && (!Number.isInteger(input.slippageBps) || input.slippageBps < 0 || input.slippageBps > 10000)) invalid("slippageBps must be 0–10000");
+  return input;
+}
+function policy(value: unknown): Policy {
+  const v = record(value), c = record(v.configuration), caps = record(c.perTradeCap);
+  const parsed: PolicyConfiguration = { maxSlippageBps: requireInteger(c.maxSlippageBps), perTradeCap: {} };
+  for (const [k, a] of Object.entries(caps)) {
+    if (typeof a !== "string") throw new MandateError("API must encode token caps as decimal strings", "INVALID_RESPONSE");
+    parsed.perTradeCap[k] = a;
+  }
+  if (c.routing !== undefined) parsed.routing = requireString(c.routing) as PolicyConfiguration["routing"];
+  config(parsed);
+  return { id: requireString(v.id), version: requireInteger(v.version), revoked: requireBoolean(v.revoked), configuration: parsed };
+}
+function decision(value: unknown): PolicyDecision {
+  const v = record(value);
+  if (v.stage !== "preflight" || v.enforcement !== "application" || v.marketQuoteChecked !== false || v.walletAuthorizationRequired !== true) throw new MandateError("Unsupported policy decision", "INVALID_RESPONSE");
+  return { policyId: requireString(v.policyId), policyVersion: requireInteger(v.policyVersion), allowed: requireBoolean(v.allowed), reasons: stringArray(v.reasons), stage: "preflight", enforcement: "application", marketQuoteChecked: false, walletAuthorizationRequired: true };
+}
+function simulation(value: unknown): SimulationResult {
+  const v = record(value);
+  return { received: v.received === null ? null : requireString(v.received), tokenOut: requireString(v.tokenOut), minOut: requireString(v.minOut), route: requireString(v.route), reasons: stringArray(v.reasons) };
+}
+function swapIntent(value: unknown): SwapIntent {
+  const v = record(value);
+  for (const key of ["tokenIn", "tokenOut"]) if (!/^0x[0-9a-fA-F]{40}$/.test(requireString(v[key]))) throw new MandateError("Invalid intent address", "INVALID_RESPONSE");
+  for (const key of ["amountIn", "minAmountOut", "nonce"]) if (!/^[0-9]{1,78}$/.test(requireString(v[key])) || BigInt(v[key] as string) >= 2n ** 256n) throw new MandateError("Invalid intent integer", "INVALID_RESPONSE");
+  return { tokenIn: v.tokenIn as string, tokenOut: v.tokenOut as string, amountIn: v.amountIn as string, minAmountOut: v.minAmountOut as string, nonce: v.nonce as string, deadline: requireInteger(v.deadline), allowPartialFill: requireBoolean(v.allowPartialFill) };
+}
+function chainEvidence(value: unknown): ChainEvidence {
+  const v = record(value);
+  if (v.source !== "rpc" || v.chainId !== 31337 || v.coverage !== "observed_transactions"
+      || !["complete", "partial", "unavailable"].includes(requireString(v.completeness))
+      || !Number.isFinite(Date.parse(requireString(v.observedAt))) || !Array.isArray(v.transactions))
+    throw new MandateError("Invalid RPC evidence", "INVALID_RESPONSE");
+  const quantity = (input: unknown): string | null => {
+    if (input === null) return null;
+    if (typeof input !== "string" || !/^[0-9]{1,78}$/.test(input)) throw new MandateError("Invalid RPC gas or block quantity", "INVALID_RESPONSE");
+    return input;
+  };
+  const hex = (input: unknown, length: number): string => {
+    const text = requireString(input);
+    if (!new RegExp(`^0x[0-9a-fA-F]{${length}}$`).test(text)) throw new MandateError("Invalid RPC evidence hash or address", "INVALID_RESPONSE");
+    return text;
+  };
+  const transactions: ChainTransactionEvidence[] = v.transactions.map(value => {
+    const t = record(value);
+    const operation = requireString(t.operation) as ChainTransactionEvidence["operation"];
+    const status = requireString(t.status) as ChainTransactionEvidence["status"];
+    if (!["approval", "execution", "unknown"].includes(operation) || !["success", "reverted", "pending_or_unavailable"].includes(status))
+      throw new MandateError("Invalid RPC transaction state", "INVALID_RESPONSE");
+    const transaction = { transactionHash: hex(t.transactionHash, 64), from: t.from === null ? null : hex(t.from, 40),
+      to: t.to === null ? null : hex(t.to, 40), operation, status,
+      blockHash: t.blockHash === null ? null : hex(t.blockHash, 64), blockNumber: quantity(t.blockNumber), gasUsed: quantity(t.gasUsed) };
+    const metadata = [transaction.blockHash, transaction.blockNumber, transaction.gasUsed];
+    if (status === "pending_or_unavailable" ? metadata.some(x => x !== null) : metadata.some(x => x === null))
+      throw new MandateError("Inconsistent RPC transaction evidence", "INVALID_RESPONSE");
+    return transaction;
+  });
+  if (new Set(transactions.map(t => t.transactionHash.toLowerCase())).size !== transactions.length)
+    throw new MandateError("Duplicate RPC transaction evidence", "INVALID_RESPONSE");
+  const gasUsed = quantity(v.gasUsed);
+  const complete = transactions.length > 0 && transactions.every(t => t.status !== "pending_or_unavailable");
+  const expected = transactions.length === 0 ? "unavailable" : complete ? "complete" : "partial";
+  if (v.completeness !== expected || (complete ? gasUsed === null || BigInt(gasUsed) !== transactions.reduce((sum, t) => sum + BigInt(t.gasUsed!), 0n) : gasUsed !== null))
+    throw new MandateError("Inconsistent RPC gas total", "INVALID_RESPONSE");
+  return { source: "rpc", chainId: 31337, observedAt: v.observedAt as string, coverage: "observed_transactions",
+    completeness: v.completeness as ChainEvidence["completeness"], gasUsed, transactions };
+}
+function resource(value: unknown): IntentResource {
+  const v = record(value), d = record(v.draft);
+  const status = requireString(v.status) as ExecutionStatus;
+  if (!["DRAFT", "AUTHORIZED", "EXECUTING", "FILLED", "PARTIAL", "BLOCKED", "UNKNOWN"].includes(status)) throw new MandateError("Unsupported execution status", "INVALID_RESPONSE");
+  const draft: SwapDraft = { id: requireString(d.id), tokenIn: requireString(d.tokenIn), tokenOut: requireString(d.tokenOut), amountIn: requireString(d.amountIn), minOut: requireString(d.minOut), quotedOut: requireString(d.quotedOut), route: requireString(d.route), slippage: requireString(d.slippage), partial: requireBoolean(d.partial), deadline: requireInteger(d.deadline), domain: requireString(d.domain), intent: swapIntent(d.intent), wallet: requireString(d.wallet) };
+  const result: IntentResource = { id: requireString(v.id), policyId: requireString(v.policyId), policyVersion: requireInteger(v.policyVersion), wallet: requireString(v.wallet), status, draft };
+  if (v.simulation !== undefined) result.simulation = simulation(v.simulation);
+  if (v.execution !== undefined) {
+    const e = record(v.execution);
+    if (e.recordType !== "application" || e.chainId !== 31337) throw new MandateError("Unsupported execution record", "INVALID_RESPONSE");
+    const execution: ExecutionRecord = { recordType: "application", chainId: 31337, settlementStatus: requireString(e.settlementStatus) };
+    if (e.message !== undefined) execution.message = requireString(e.message);
+    if (e.chainEvidence !== undefined) execution.chainEvidence = chainEvidence(e.chainEvidence);
+    if (e.trade !== undefined) {
+      const t = record(e.trade);
+      execution.trade = { id: requireInteger(t.id), createdAt: requireString(t.createdAt), status: requireString(t.status), tokenIn: requireString(t.tokenIn), tokenOut: requireString(t.tokenOut), amountIn: requireString(t.amountIn), minAmountOut: requireString(t.minAmountOut), nonce: requireString(t.nonce), wallet: requireString(t.wallet), reasons: requireString(t.reasons), route: t.route === null ? null : requireString(t.route), quotedOut: t.quotedOut === null ? null : requireString(t.quotedOut), realizedOut: t.realizedOut === null ? null : requireString(t.realizedOut), txHash: t.txHash === null ? null : requireString(t.txHash) };
+    }
+    result.execution = execution;
+  }
+  return result;
+}
+function session(value: unknown): Session {
+  const v = record(value); return { id: requireString(v.id), policyId: requireString(v.policyId), expiresAt: requireInteger(v.expiresAt) };
+}
+function identifier(value: string): string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9-]{1,80}$/.test(value)) invalid("Invalid resource ID");
+  return encodeURIComponent(value);
+}
+export class Mandate {
+  private readonly url: string;
+  private readonly transport: typeof globalThis.fetch;
+  private readonly timeout: number;
+  private readonly retries: number;
+  private readonly apiKey?: string;
+  constructor(options: MandateOptions) {
+    if (options.environment !== "sandbox") invalid("Only sandbox is supported");
+    const url = new URL(options.baseUrl ?? "https://demo.mandate.fund");
+    if (!(url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) || url.username || url.password || url.search || url.hash || url.pathname !== "/") invalid("baseUrl must be an HTTPS origin, or localhost HTTP");
+    this.url = url.origin; this.transport = options.fetch ?? globalThis.fetch;
+    this.apiKey = options.apiKey;
+    this.timeout = options.timeoutMs ?? 65000; this.retries = options.maxReadRetries ?? 0;
+    if (!Number.isInteger(this.timeout) || this.timeout < 1 || this.timeout > 300000 || !Number.isInteger(this.retries) || this.retries < 0 || this.retries > 2) invalid("Invalid timeout or retry configuration");
+  }
+  private async request<T>(method: string, path: string, body: unknown, parse: (value: unknown) => T, options: MutationOptions = {}): Promise<T> {
+    if (options.idempotencyKey !== undefined && !/^[A-Za-z0-9._:-]{8,128}$/.test(options.idempotencyKey)) invalid("Invalid idempotencyKey");
+    const headers: Record<string, string> = { "Accept": "application/json" };
+    if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (method !== "GET") headers["Idempotency-Key"] = options.idempotencyKey ?? globalThis.crypto.randomUUID();
+    for (let attempt = 0; ; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeout);
+      try {
+        const response = await this.transport(`${this.url}/v1${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal, redirect: "error", credentials: "omit", cache: "no-store" });
+        const value: unknown = await response.json();
+        if (!response.ok) {
+          const error = record(record(value).error);
+          const retryAfter = response.headers.get("Retry-After");
+          const failure = new MandateError(requireString(error.message), requireString(error.code), response.status, typeof error.requestId === "string" ? error.requestId : response.headers.get("X-Request-ID") ?? undefined, retryAfter && /^[0-9]+$/.test(retryAfter) ? Number(retryAfter) : undefined);
+          if (method === "GET" && attempt < this.retries && [429, 502, 503, 504].includes(response.status)) {
+            // Respect long rate-limit delays by returning the error to the caller.
+            if ((failure.retryAfterSeconds ?? 0) > 1) throw failure;
+            await new Promise(resolve => setTimeout(resolve, failure.retryAfterSeconds ? 1000 : 100 * (attempt + 1)));
+            continue;
+          }
+          throw failure;
+        }
+        return parse(value);
+      } catch (error) {
+        if (error instanceof MandateError) throw error;
+        if (method === "GET" && attempt < this.retries && !controller.signal.aborted) continue;
+        throw new MandateError(controller.signal.aborted ? "Request timed out. For a mutation, retrieve resource status before retrying." : "Network or response failure. Mutation outcome may be unknown; retrieve status before retrying.", controller.signal.aborted ? "TIMEOUT" : "NETWORK_ERROR");
+      } finally { clearTimeout(timer); }
+    }
+  }
+  readonly policies = {
+    create: (input: PolicyConfiguration, options?: MutationOptions): Promise<Policy> => this.request("POST", "/policies", config(input), policy, options),
+    get: (id: string): Promise<Policy> => this.request("GET", `/policies/${identifier(id)}`, undefined, policy),
+    update: (id: string, version: number, configuration: PolicyConfiguration, options?: MutationOptions): Promise<Policy> => {
+      if (!Number.isSafeInteger(version) || version < 1) invalid("version must be a positive integer");
+      return this.request("PATCH", `/policies/${identifier(id)}`, { version, configuration: config(configuration) }, policy, options);
+    },
+    revoke: (id: string, version: number, options?: MutationOptions): Promise<Policy> => {
+      if (!Number.isSafeInteger(version) || version < 1) invalid("version must be a positive integer");
+      return this.request("POST", `/policies/${identifier(id)}/revoke`, { version }, policy, options);
+    },
+    evaluate: (input: { policyId: string; intent: EvaluationIntent }): Promise<PolicyDecision> => this.request("POST", `/policies/${identifier(input.policyId)}/evaluate`, { intent: intent(input.intent, true) }, decision),
+  };
+  readonly intents = {
+    create: (input: { policyId: string; wallet: string; intent: Intent }, options?: MutationOptions): Promise<IntentResource> => {
+      identifier(input.policyId); if (!/^0x[0-9a-fA-F]{40}$/.test(input.wallet)) invalid("Invalid external wallet address");
+      return this.request("POST", "/intents", { ...input, intent: intent(input.intent) }, resource, options);
+    },
+    get: (id: string): Promise<IntentResource> => this.request("GET", `/intents/${identifier(id)}`, undefined, resource),
+    simulate: (id: string, options?: MutationOptions): Promise<SimulationResult> => this.request("POST", `/intents/${identifier(id)}/simulate`, {}, simulation, options),
+    prepareAuthorization: (id: string, options?: MutationOptions): Promise<PreparedAuthorization> => this.request("POST", `/intents/${identifier(id)}/authorize`, {}, value => {
+      const v = record(value), t = record(v.typedData), d = record(t.domain), types = record(t.types);
+      if (d.name !== "AgentWallet" || d.version !== "1" || d.chainId !== 31337 || t.primaryType !== "SwapIntent") throw new MandateError("Unexpected authorization domain", "INVALID_RESPONSE");
+      for (const fields of Object.values(types)) {
+        if (!Array.isArray(fields)) throw new MandateError("Invalid authorization types", "INVALID_RESPONSE");
+        fields.forEach(field => { const f = record(field); requireString(f.name); requireString(f.type); });
+      }
+      const status = requireString(v.status);
+      if (status !== "DRAFT" && status !== "AUTHORIZED") throw new MandateError("Invalid authorization state", "INVALID_RESPONSE");
+      return { id: requireString(v.id), wallet: requireString(v.wallet), status, typedData: { domain: { name: "AgentWallet", version: "1", chainId: 31337 }, primaryType: "SwapIntent", types: types as AuthorizationPayload["types"], message: swapIntent(t.message) } };
+    }, options),
+    submitAuthorization: (id: string, signature: string, options?: MutationOptions): Promise<{ id: string; status: "AUTHORIZED" }> => {
+      if (!/^0x[0-9a-fA-F]{130}$/.test(signature)) invalid("Expected a 65-byte wallet signature");
+      return this.request("POST", `/intents/${identifier(id)}/authorize`, { signature }, value => {
+        const v = record(value); if (v.status !== "AUTHORIZED") throw new MandateError("Authorization was not accepted", "INVALID_RESPONSE");
+        return { id: requireString(v.id), status: "AUTHORIZED" };
+      }, options);
+    },
+    execute: (id: string, options?: MutationOptions): Promise<IntentResource> => this.request("POST", `/intents/${identifier(id)}/execute`, {}, resource, options),
+  };
+  readonly executions = {
+    get: (id: string): Promise<IntentResource> => this.request("GET", `/executions/${identifier(id)}`, undefined, resource),
+    receipt: (id: string): Promise<IntentResource> => this.request("GET", `/executions/${identifier(id)}/receipt`, undefined, resource),
+    list: (options: { offset?: number; limit?: number } = {}): Promise<Page<IntentResource>> => {
+      const offset = options.offset ?? 0, limit = options.limit ?? 20;
+      if (!Number.isInteger(offset) || offset < 0 || offset > 1000000 || !Number.isInteger(limit) || limit < 1 || limit > 100) invalid("Invalid pagination");
+      return this.request("GET", `/executions?offset=${offset}&limit=${limit}`, undefined, value => {
+        const v = record(value); if (!Array.isArray(v.items)) throw new MandateError("Invalid page", "INVALID_RESPONSE");
+        return { items: v.items.map(resource), offset: requireInteger(v.offset), limit: requireInteger(v.limit), hasMore: requireBoolean(v.hasMore) };
+      });
+    },
+  };
+  readonly sandbox = {
+    createSession: (configuration: PolicyConfiguration): Promise<{ session: Session; redirectUrl: string; referenceExpiresIn: number; mode: "policy_locked" }> => this.request("POST", "/sandbox/sessions", { policy: config(configuration) }, value => {
+      const v = record(value);
+      if (v.mode !== "policy_locked") throw new MandateError("Unsupported session mode", "INVALID_RESPONSE");
+      const url = new URL(requireString(v.redirectUrl));
+      if (!(url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname)))) throw new MandateError("Unsafe sandbox URL", "INVALID_RESPONSE");
+      return { session: session(v.session), redirectUrl: url.href, referenceExpiresIn: requireInteger(v.referenceExpiresIn), mode: "policy_locked" };
+    }),
+    claim: (reference: string): Promise<{ session: Session; token: string; scopes: string[] }> => {
+      if (!/^[a-f0-9]{64}$/.test(reference)) invalid("Invalid sandbox reference");
+      return this.request("POST", "/sandbox/sessions/claim", { reference }, value => { const v = record(value); return { session: session(v.session), token: requireString(v.token), scopes: stringArray(v.scopes) }; });
+    },
+  };
+  capabilities(): Promise<Capabilities> {
+    return this.request("GET", "/capabilities", undefined, value => {
+      const v = record(value), tokens = record(v.tokens);
+      if (v.environment !== "sandbox" || v.chainId !== 31337 || v.policyEnforcement !== "application" || v.walletAuthorization !== "external_eip712_signature" || !["best", "split", "competition"].includes(requireString(v.routing))) throw new MandateError("Unsupported server capabilities", "INVALID_RESPONSE");
+      for (const token of Object.values(tokens)) { const t = record(token); requireString(t.address); requireInteger(t.decimals); }
+      return { environment: "sandbox", chainId: 31337, policyEnforcement: "application", walletAuthorization: "external_eip712_signature", supported: stringArray(v.supported), unavailable: stringArray(v.unavailable), tokens: tokens as Capabilities["tokens"], executionProviders: stringArray(v.executionProviders), routing: v.routing as Capabilities["routing"], analyticsEnabled: v.analyticsEnabled === undefined ? false : requireBoolean(v.analyticsEnabled) };
+    });
+  }
+}

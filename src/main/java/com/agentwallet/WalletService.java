@@ -73,6 +73,11 @@ public class WalletService {
     private final IntentSigner signer;
     private final PolicyEngine policy;
     private final Store store;
+    private DeveloperStore developerStore;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void developerStore(DeveloperStore store) { this.developerStore = store; }
+
     private final SecureRandom random = new SecureRandom();
     // ponytail: drafts live in memory and die with the app; each expires 5 minutes after it is drafted anyway
     private final Map<String, SwapDraft> drafts = new ConcurrentHashMap<>();
@@ -125,7 +130,7 @@ public class WalletService {
         Plan best = solve(solver, in, out, null).orElseThrow(this::noRoute);
         BigInteger minOut = limit != null ? out.toRaw(limit)
                 : best.amountOut().multiply(BPS.subtract(BigInteger.valueOf(slippageBps))).divide(BPS);
-        var intent = new SwapIntent(in.address(), out.address(), amountIn, minOut, new BigInteger(64, random),
+        var intent = new SwapIntent(in.address(), out.address(), amountIn, minOut, new BigInteger(256, random),
                 Instant.now().getEpochSecond() + INTENT_TTL_SECONDS, allowPartialFill);
         String symbolOut = props.symbol(out.address());
         return keep(intent, best.describe(), out.format(best.amountOut()) + " " + symbolOut,
@@ -139,7 +144,7 @@ public class WalletService {
             throw new IllegalArgumentException("native BNB can only be wrapped into WBNB, not swapped for " + tokenOut);
         }
         BigInteger amountIn = BNB.toRaw(amount);
-        var intent = new SwapIntent(SwapIntent.NATIVE, wbnb.address(), amountIn, amountIn, new BigInteger(64, random),
+        var intent = new SwapIntent(SwapIntent.NATIVE, wbnb.address(), amountIn, amountIn, new BigInteger(256, random),
                 Instant.now().getEpochSecond() + INTENT_TTL_SECONDS, false);
         return keep(intent, "WBNB.deposit", wbnb.format(amountIn) + " WBNB", "0%", owner);
     }
@@ -177,11 +182,29 @@ public class WalletService {
 
     /**
      * Dry-runs a draft as its own wallet: the same quotes, policy checks, plan and calldata as {@link #execute}, with the
-     * exact approvals and every leg in one eth_call. Read-only and unsigned, so anyone may run it, any number of times.
+     * exact approvals and every leg in one eth_call. This legacy path cannot inspect developer drafts.
      */
     public Simulation simulate(String id) {
+        if (developerStore != null && developerStore.developerIntent(id)) {
+            throw new IllegalArgumentException("no unsigned swap draft " + id);
+        }
         SwapDraft d = drafts.get(id);
         if (d == null) throw new IllegalArgumentException("no unsigned swap draft " + id + ": it was signed already or expired; ask the agent for a new one");
+        return simulate(d, null);
+    }
+
+    /** Reads the original immutable draft from tenant-qualified storage, including after a restart. */
+    Simulation simulateDeveloper(String tenant, String id) {
+        if (developerStore == null) throw new IllegalStateException("Developer storage is not configured");
+        var row = developerStore.intent(tenant, id);
+        WalletProperties.Policy boundPolicy = developerStore.activePolicy(row).configuration();
+        if (!java.util.Set.of("DRAFT", "AUTHORIZED").contains(row.status())) {
+            throw new DeveloperApiException(409, "INTENT_STATE", "Intent cannot be simulated after execution admission.");
+        }
+        return simulate(row.draft(), boundPolicy);
+    }
+
+    private Simulation simulate(SwapDraft d, WalletProperties.Policy boundPolicy) {
         SwapIntent intent = d.intent();
         Chain me = account(d.wallet());
         long now = Instant.now().getEpochSecond();
@@ -194,6 +217,7 @@ public class WalletService {
         Token out = props.token(intent.tokenOut());
         if (SwapIntent.NATIVE.equalsIgnoreCase(intent.tokenIn())) {
             reasons = new ArrayList<>(policy.check(intent, intent.amountIn(), now, used));
+            if (boundPolicy != null) reasons.addAll(policy.check(boundPolicy, intent, intent.amountIn(), now, used));
             value = intent.amountIn();
             to.add(intent.tokenOut());
             data.add(DEPOSIT);
@@ -206,6 +230,7 @@ public class WalletService {
             Solver solver = solver(in, out, intent.amountIn());
             Plan plan = Solver.winner(solver.bids(routing(), null)).orElseThrow(this::noRoute);
             reasons = new ArrayList<>(policy.check(intent, plan.amountOut(), now, used));
+            if (boundPolicy != null) reasons.addAll(policy.check(boundPolicy, intent, plan.amountOut(), now, used));
             boolean partial = plan.amountOut().compareTo(intent.minAmountOut()) < 0;
             if (partial) {
                 Optional<Plan> part = intent.allowPartialFill() ? Solver.winner(solver.bids(routing(), intent.minAmountOut())) : Optional.empty();
@@ -240,14 +265,23 @@ public class WalletService {
      * @param wallet the address that says it signed, or null for the demo wallet; the signature must recover to it
      */
     public Trade execute(SwapIntent intent, String signature, String wallet) {
+        return execute(intent, signature, wallet, false);
+    }
+
+    /** Internal v1 admission; deliberately absent from REST/MCP tool interfaces. */
+    Trade executeDeveloper(SwapIntent intent, String signature, String wallet) {
+        return execute(intent, signature, wallet, true);
+    }
+
+    private Trade execute(SwapIntent intent, String signature, String wallet, boolean developerAdmission) {
         Chain me = account(wallet);
         // one swap at a time per wallet: they share its transaction nonces and allowances
         synchronized (locks.computeIfAbsent(me.wallet(), k -> new Object())) {
-            return execute(intent, signature, me);
+            return execute(intent, signature, me, developerAdmission);
         }
     }
 
-    private Trade execute(SwapIntent intent, String signature, Chain me) {
+    private Trade execute(SwapIntent intent, String signature, Chain me, boolean developerAdmission) {
         try {
             String recovered = signer.recover(intent, signature);
             if (!recovered.equalsIgnoreCase(me.wallet())) {
@@ -261,7 +295,8 @@ public class WalletService {
             return record(me, intent, "BLOCKED", null, null, null, "signature is malformed: " + e.getMessage());
         }
 
-        if (SwapIntent.NATIVE.equalsIgnoreCase(intent.tokenIn())) return wrap(me, intent);
+        WalletProperties.Policy boundPolicy = developerStore == null ? null : developerStore.executionPolicy(intent, me.wallet(), developerAdmission);
+        if (SwapIntent.NATIVE.equalsIgnoreCase(intent.tokenIn())) return wrap(me, intent, boundPolicy);
 
         Progress.run("policy", "Fresh quotes from every solver, then token allowlist, per-trade cap, slippage, deadline and nonce");
 
@@ -270,6 +305,8 @@ public class WalletService {
         Solver solver = quotable ? solver(in, out, intent.amountIn()) : null;
         Optional<Plan> best = quotable ? Solver.winner(solver.bids(routing(), null)) : Optional.empty();
         var reasons = new ArrayList<>(policy.check(intent, best.map(Plan::amountOut).orElse(null),
+                Instant.now().getEpochSecond(), store.nonceUsed(intent.nonce())));
+        if (boundPolicy != null) reasons.addAll(policy.check(boundPolicy, intent, best.map(Plan::amountOut).orElse(null),
                 Instant.now().getEpochSecond(), store.nonceUsed(intent.nonce())));
         if (quotable && best.isEmpty()) reasons.add("no pool on " + dexNames() + " has liquidity for this pair");
         boolean shortOfMin = best.isPresent() && best.get().amountOut().compareTo(intent.minAmountOut()) < 0;
@@ -306,10 +343,12 @@ public class WalletService {
      * The signature is already checked. Policy (BNB per-trade cap, deadline, nonce, tokenOut WBNB), burn the nonce,
      * simulate WBNB.deposit with the BNB attached, send it, and count what the receipt's Deposit event says arrived.
      */
-    private Trade wrap(Chain me, SwapIntent intent) {
+    private Trade wrap(Chain me, SwapIntent intent, WalletProperties.Policy boundPolicy) {
         Progress.run("policy", "BNB per-trade cap, deadline and nonce; a wrap pays exactly 1 WBNB per BNB");
         String amount = BNB.format(intent.amountIn()) + " BNB";
         var reasons = new ArrayList<>(policy.check(intent, intent.amountIn(), Instant.now().getEpochSecond(),
+                store.nonceUsed(intent.nonce())));
+        if (boundPolicy != null) reasons.addAll(policy.check(boundPolicy, intent, intent.amountIn(), Instant.now().getEpochSecond(),
                 store.nonceUsed(intent.nonce())));
         if (intent.minAmountOut().compareTo(intent.amountIn()) > 0) {
             reasons.add("minAmountOut %s WBNB is more than the %s wrapped; a wrap pays exactly 1 WBNB per BNB"

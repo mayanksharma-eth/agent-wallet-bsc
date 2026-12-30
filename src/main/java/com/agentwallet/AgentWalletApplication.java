@@ -25,7 +25,7 @@ public class AgentWalletApplication {
     /** 60s read timeout: on a fork, the first touch of a pool pulls its storage from the upstream RPC. */
     @Bean
     HttpService rpc(WalletProperties props) {
-        return new HttpService(props.rpcUrl(), new OkHttpClient.Builder().readTimeout(Duration.ofSeconds(60)).build());
+        return new HttpService(props.rpcUrl(), new OkHttpClient.Builder().readTimeout(Duration.ofSeconds(60)).callTimeout(Duration.ofSeconds(60)).build());
     }
 
     @Bean

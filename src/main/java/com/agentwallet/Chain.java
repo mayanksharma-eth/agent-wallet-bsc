@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,6 +52,38 @@ import org.web3j.utils.Numeric;
 public class Chain {
 
     private static final Logger log = LoggerFactory.getLogger(Chain.class);
+    private static final ThreadLocal<TransactionObserver> OBSERVER = new ThreadLocal<>();
+
+    interface TransactionObserver {
+        void submitted(String hash, String from, String to, String selector);
+        void mined(TransactionReceipt receipt);
+    }
+
+    /** Captures only this execution's RPC evidence. Observing must never interrupt transaction handling. */
+    static <T> T observeTransactions(TransactionObserver observer, Supplier<T> work) {
+        TransactionObserver previous = OBSERVER.get();
+        OBSERVER.set(observer);
+        try {
+            return work.get();
+        } finally {
+            if (previous == null) OBSERVER.remove();
+            else OBSERVER.set(previous);
+        }
+    }
+
+    static void observedSubmission(String hash, String from, String to, String selector) {
+        TransactionObserver observer = OBSERVER.get();
+        if (observer == null) return;
+        try { observer.submitted(hash, from, to, selector); }
+        catch (RuntimeException ignored) { log.warn("transaction evidence observer failed"); }
+    }
+
+    static void observedReceipt(TransactionReceipt receipt) {
+        TransactionObserver observer = OBSERVER.get();
+        if (observer == null) return;
+        try { observer.mined(receipt); }
+        catch (RuntimeException ignored) { log.warn("transaction evidence observer failed"); }
+    }
 
     /** 0.01 BNB: enough gas for any swap, kept in an account that has less so it can still trade on the fork. */
     static final BigInteger GAS_FLOOR = BigInteger.TEN.pow(16);
@@ -165,7 +198,9 @@ public class Chain {
             sent = sendVia.ethSendRawTransaction(Numeric.toHexString(signed)).send();
         }
         if (sent.hasError()) throw new TransactionException("send failed: " + sent.getError().getMessage());
+        observedSubmission(sent.getTransactionHash(), wallet, to, data != null && data.length() >= 10 ? data.substring(0, 10) : data);
         TransactionReceipt receipt = receipts.waitForTransactionReceipt(sent.getTransactionHash());
+        observedReceipt(receipt);
         if (!receipt.isStatusOK()) throw new TransactionException("transaction " + receipt.getTransactionHash() + " reverted");
         return receipt;
     }
@@ -227,7 +262,9 @@ public class Chain {
     /** The receipt of a sent transaction, or empty if it is not mined yet (or the node can't be reached). */
     public Optional<TransactionReceipt> receipt(String hash) {
         try {
-            return web3j.ethGetTransactionReceipt(hash).send().getTransactionReceipt();
+            var receipt = web3j.ethGetTransactionReceipt(hash).send().getTransactionReceipt();
+            receipt.ifPresent(Chain::observedReceipt);
+            return receipt;
         } catch (IOException e) {
             return Optional.empty();
         }

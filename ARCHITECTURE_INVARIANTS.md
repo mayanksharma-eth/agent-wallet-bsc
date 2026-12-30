@@ -91,3 +91,58 @@ Statuses run `DRAFT → OPEN → TRIGGERED → FILLED | CANCELLED | EXPIRED`.
 ## Follow-ups: known breaks
 
 **F1. The demo wallet's swaps, and all orders, are signed by the server-held key on the user's click.** The click is the approval, guarded by `OWNER_TOKEN` on the public demo. Swaps from a connected wallet no longer have this break: the user signs them in their own wallet. Orders still do, and are refused for a connected wallet.
+
+## Developer infrastructure
+
+**D1. Guest onboarding never touches the shared wallet.** Sandbox policies live
+under unique tenants; one-use five-minute references redeem into one-hour
+policy-locked credentials. Guests may create/simulate intents and submit their
+external wallet signature before one-time fork execution. They cannot modify
+policies, sign with a server key, fund wallets, or use the shared demo wallet.
+Expired sessions and their policy records are removed.
+Test: `DeveloperApiTest.handoffsAreOpaqueSingleUseExpiringAndPolicyLocked`.
+
+**D2. Application credentials cannot authorize wallet spending.** Developer
+intents require an external wallet, reject the shared demo wallet, and require
+that wallet's EIP-712 signature. Credentials are stored only as configured
+SHA-256 digests. Test: `DeveloperApiTest.externalWalletLifecycleEnforcesBindingAndExecutesOnce`;
+actual fork test: `sdk/test/fork.test.mjs`.
+
+**D3. Developer intents stay bound at the original execution checkpoint.** The
+persistent nonce record fixes tenant, wallet, exact SwapIntent and policy
+version. WalletService checks it on every entry path, applies both the server
+and tenant policies, and refuses revoked/stale policies. Legacy REST/MCP cannot
+skip these checks for a registered developer nonce. This is application
+admission, not an on-chain restriction on unrelated wallet software.
+Tests: `DeveloperApiTest.freshQuotePolicyCannotBeWeakenedByTheLegacyEntryPoint`,
+`policyChangesAfterSignatureBlockExecutionAndUnknownSettlementCannotRetry`.
+
+**D4. Ambiguous execution is never retried automatically.** A persistent atomic
+AUTHORIZED→EXECUTING transition admits one winner. UNKNOWN/EXECUTING stay closed
+to repeat execution; idempotency reservations survive restart. SDK mutations have
+no automatic retries. Tests: `DeveloperApiTest.concurrentExecutionsHaveOneDurableWinnerAndEncodedPathsCannotSkipAuthentication`,
+`idempotencyIsPersistentAndRejectsChangedBodies`; `sdk/test/client.test.mjs`.
+
+**D5. Developer records never appear in shared-demo history.** Tenant-qualified
+reads protect policies, intents and receipts. Store.trades excludes registered
+developer nonces on legacy REST/MCP paths. Test:
+`DeveloperApiTest.externalWalletLifecycleEnforcesBindingAndExecutesOnce`.
+
+**D6. Developer simulation uses tenant-owned durable drafts.** The legacy
+simulation method refuses registered developer IDs. The internal v1 method reads
+the persisted draft, checks tenant, deadline, policy version/revocation and
+DRAFT/AUTHORIZED state before RPC access; restarting never changes its nonce or
+signed terms. Tests: `DeveloperApiTest.developerSimulationIsTenantScopedAndCannotUseTheLegacyEndpoint`,
+`persistedDraftsCanBeSimulatedAfterRestartWithoutRequotingOrResigning`,
+`revokedExpiredAndAdmittedDraftsCannotBeSimulatedAfterRestart`.
+
+**D7. Evidence never changes financial authority or invents settlement.** A
+thread-scoped observer records only RPC transaction hashes and mined receipt
+metadata for its own execution. It journals pending hashes while EXECUTING,
+preserves UNKNOWN on failure and emits a total only for fully observed mined
+receipts. Observer failures cannot interrupt settlement or cleanup. Receipt
+reads use persisted data, with no extra RPC calls or automatic resubmission.
+Tests: `ExecutionEvidenceTest`,
+`DeveloperApiTest.rpcEvidenceIsJournaledDuringExecutionAndPersistsInTenantReceipts`,
+`aTimedOutSendRetainsItsHashWithoutInventingSettlementOrRetrying`; SDK receipt
+validation and live-fork tests.

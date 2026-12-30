@@ -1,0 +1,48 @@
+{
+  "testedAt": "2026-12-30T07:16:02.602Z",
+  "api": "https://demo.mandate.fund",
+  "landing": "https://www.mandate.fund",
+  "checks": [
+    "Public RPC reads chain 31337 and rejects transaction submission",
+    "Public health, capabilities, API authentication, exact CORS, sandbox CSP and OpenAPI",
+    "Public landing → one-use session → real rejection and permitted preflight; locked guest policy",
+    "External-wallet wrap and WBNB→USDT swap: simulation, EIP-712 signing, settlement, RPC gas evidence and replay protection",
+    "Separate session cannot read another policy or execution intent"
+  ],
+  "executions": [
+    {
+      "id": "21839464616715687180552805857051500069517475340672531132317107576750698922109",
+      "action": "wrap",
+      "status": "FILLED",
+      "actualOutput": "0.02",
+      "gasUsed": "45038",
+      "transactions": [
+        {
+          "hash": "0x2ff029f5350234fc42d2643382747b775a8e3b8d301e2a89e9ea11978a6174aa",
+          "operation": "execution",
+          "status": "success"
+        }
+      ]
+    },
+    {
+      "id": "61212589234205189392805826360057447099738959656306814583524167328834822454540",
+      "action": "swap",
+      "status": "FILLED",
+      "actualOutput": "4.588166950445460933",
+      "gasUsed": "201853",
+      "transactions": [
+        {
+          "hash": "0xb5986600596d3b928f29998cc67f4ca61b5e491bf0b6d6da86617ff77d05c77b",
+          "operation": "approval",
+          "status": "success"
+        },
+        {
+          "hash": "0x60f758ce22f6787cb37d500b80ad9f96d99ebb3cef1bd59c8d647244918a4e92",
+          "operation": "execution",
+          "status": "success"
+        }
+      ]
+    }
+  ],
+  "firstDecisionMs": 3906
+}
