@@ -31,3 +31,8 @@ execution remain unavailable. Tenant orders use HTTP; SDK 0.3 adds no order meth
 [Registry verification](sdk-0.3-registry-verification.json) records the archive
 integrity, source and publication/verification times. [Release procedure](../../sdk/RELEASING.md)
 uses immutable tested archives. Existing SDK 0.1 and 0.2 releases remain unchanged.
+
+Portal documentation is deployed at landing commit
+`7adc9d54b60152f699857b5ee8f26e223507ca0f`. Vercel deployment, lint, production
+build and 21 landing tests passed. Public homepage, SDK/provider availability
+and API-reference version content were independently checked.

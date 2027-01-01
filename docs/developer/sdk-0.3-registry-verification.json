@@ -28,5 +28,15 @@
     "Supplied authenticated provider only; no hosted Privy provisioning or hosted account test",
     "Fork chain 31337 only",
     "No SDK tenant-order methods; orders use HTTP"
-  ]
+  ],
+  "githubRelease": "https://github.com/mayanksharma-eth/agent-wallet-bsc/releases/tag/sdk-v0.3.0",
+  "githubReleasePublished": true,
+  "landing": {
+    "commit": "7adc9d54b60152f699857b5ee8f26e223507ca0f",
+    "vercel": "success",
+    "publicDocumentationVerified": true,
+    "lintPassed": true,
+    "productionBuildPassed": true,
+    "testsPassed": 21
+  }
 }
