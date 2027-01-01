@@ -26,6 +26,17 @@ final class ExecutionEvidence implements Chain.TransactionObserver {
         this.journal = journal;
     }
 
+    ExecutionEvidence(long chainId,Consumer<Snapshot> journal,Snapshot previous) {
+        this(chainId,journal);
+        if(previous!=null) {
+            if(previous.chainId()!=chainId || !"rpc".equals(previous.source())) throw new IllegalArgumentException("Evidence belongs to a different source or chain.");
+            for(var value:previous.transactions()) {
+                if(!hash(value.transactionHash())) throw new IllegalArgumentException("Invalid historical transaction hash.");
+                transactions.put(value.transactionHash().toLowerCase(Locale.ROOT),value);
+            }
+        }
+    }
+
     @Override public void submitted(String hash, String from, String to, String selector) {
         if (!hash(hash)) return;
         String key = hash.toLowerCase(Locale.ROOT);

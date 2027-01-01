@@ -60,4 +60,12 @@ class IntentSignerTest {
             assertThat(signer.recover(t, signature)).as(t.toString()).isNotEqualTo(ANVIL0);
         }
     }
+    @Test void externalOrderRecoveryChecksThePermit2WitnessAndExactSettlement() throws Exception {
+        var order=new Order(ANVIL0,WBNB,ONE,BigInteger.valueOf(1234567),1797699881L,Order.Type.STOP_LOSS,USDT,
+                new BigInteger("428000000000000000000"),"0x172fcD41E0913e95784454622d1c3724f546f849",new BigInteger("441657523451238738775"),Order.Direction.BELOW);
+        String signature="0xf9959069059356c1d789fb21a8f5904caee1a6938a98bd81d9ce4c99042960354e2e4ff9bac3d7f4381e2a0d441f208db705d40af165072c2a49e0a4d18364861b";
+        assertThat(signer.recoverOrder(order,"0x1111111111111111111111111111111111111111",signature)).isEqualTo(ANVIL0);
+        assertThat(signer.recoverOrder(order,"0x2222222222222222222222222222222222222222",signature)).isNotEqualTo(ANVIL0);
+    }
+
 }

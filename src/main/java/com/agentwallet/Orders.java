@@ -120,7 +120,23 @@ public class Orders {
         return settlement;
     }
 
+    record PreparedOrder(Order order,String currentPrice) {}
     public OrderView draft(OrderRequest r) {
+        var prepared=prepare(r,null,false,0);
+        long id=store.insertDraft(prepared.order());
+        var view=view(store.order(id).orElseThrow());view.summary().put("now",prepared.currentPrice());return view;
+    }
+    PreparedOrder prepareExternal(OrderRequest request,String wallet,boolean allowImmediate,long deadline) {
+        if(wallet==null || !org.web3j.crypto.WalletUtils.isValidAddress(wallet) || Numeric.toBigInt(wallet).signum()==0
+                || wallet.equalsIgnoreCase(chain.wallet()) || wallet.equalsIgnoreCase(org.web3j.crypto.Credentials.create(props.orders().solverKey()).getAddress()))
+            throw bad("Use an external wallet; shared demo and solver wallets are unavailable for developer orders.");
+        if(request.amount()==null || !request.amount().matches("[0-9]{1,78}(\\.[0-9]{1,18})?")) throw bad("External order amount must be an exact token-unit decimal string.");
+        String code=chain.code(wallet);
+        if(code==null || !code.equals("0x")) throw bad("External orders currently require an EOA without delegated or contract code.");
+        if(deadline<=DeveloperStore.now() || deadline>DeveloperStore.now()+MAX_EXPIRY_HOURS*3600L) throw bad("External order deadline must be in the next 30 days.");
+        return prepare(request,org.web3j.crypto.Keys.toChecksumAddress(wallet),allowImmediate,deadline);
+    }
+    private PreparedOrder prepare(OrderRequest r,String owner,boolean allowImmediate,long fixedDeadline) {
         Order.Type type = parse(Order.Type.class, r.orderType(), "orderType must be LIMIT or STOP_LOSS");
         Token in = token(r.tokenIn(), "tokenIn"), out = token(r.tokenOut(), "tokenOut");
         String symIn = props.symbol(in.address()), symOut = props.symbol(out.address());
@@ -143,15 +159,16 @@ public class Orders {
             throw bad("give exactly one of triggerPrice (" + symPriced + "'s price in " + symQuote
                     + ") and triggerChangePercent (a move from the current price)");
         }
-        BigInteger amountIn = amount(in, symIn, r.amount());
+        if(owner==null) owner=chain.wallet();
+        BigInteger amountIn = amount(in, symIn, r.amount(),owner);
         int slippage = slippage(type, r.slippageBps());
         int hours = r.expiresInHours() == null ? DEFAULT_EXPIRY_HOURS : r.expiresInHours();
         if (hours < 1 || hours > MAX_EXPIRY_HOURS) throw bad("expiresInHours must be 1 to " + MAX_EXPIRY_HOURS);
 
         prepareFork();
         String oracle = oracle(in, out, symIn, symOut);
-        long deadline = chain.time() + hours * 3600L;
-        var probe = new Order(chain.wallet(), in.address(), amountIn, nonce(), deadline, type, out.address(), BigInteger.ONE,
+        long deadline = fixedDeadline>0?fixedDeadline:chain.time() + hours * 3600L;
+        var probe = new Order(owner, in.address(), amountIn, fixedDeadline>0?new BigInteger(256,random):nonce(), deadline, type, out.address(), BigInteger.ONE,
                 oracle, BigInteger.ONE, Direction.ABOVE);
         BigInteger now = twapPrice(probe);
         BigDecimal pricedNow = pricedIsIn ? outPerIn(in, out, now) : BigDecimal.ONE.divide(outPerIn(in, out, now), MC);
@@ -168,16 +185,13 @@ public class Orders {
         var o = new Order(probe.signer(), probe.tokenIn(), amountIn, probe.nonce(), deadline, type, probe.tokenOut(),
                 minOut(amountIn, triggerPrice, slippage), oracle, triggerPrice, direction(pricedIsIn, rises));
 
-        if (met(o, now)) {
+        if (met(o, now) && !allowImmediate) {
             throw bad("the trigger is already met: " + symPriced + " is " + fmt(pricedNow) + " " + symQuote + " now ("
                     + window(type) / 60 + "-min TWAP). A swap trades now; an order needs a trigger the price has not reached");
         }
         if (o.minAmountOut().signum() == 0) throw bad("the minimum out rounds to zero; raise the amount");
-        check(o);
-        long id = store.insertDraft(o);
-        OrderView v = view(store.order(id).orElseThrow());
-        v.summary().put("now", symPriced + " is " + fmt(pricedNow) + " " + symQuote + " (" + window(type) / 60 + "-min TWAP)");
-        return v;
+        check(o,owner);
+        return new PreparedOrder(o,symPriced + " is " + fmt(pricedNow) + " " + symQuote + " (" + window(type) / 60 + "-min TWAP)");
     }
 
     /** The user's signature: DRAFT → OPEN, and the Permit2 allowance raised by exactly this order's amount. */
@@ -243,6 +257,29 @@ public class Orders {
                 row.put("error", e.getMessage());
             }
             return (Map<String, String>) row;
+        }).toList();
+    }
+
+    /** Exact oracle values for scoped clients; price is raw tokenOut per 1e18 raw tokenIn. */
+    List<Map<String,Object>> exactOracles() {
+        prepareFork();
+        return props.orders().oraclePools().stream().map(pool->{
+            var result=new LinkedHashMap<String,Object>();result.put("pool",pool);
+            try {
+            String liquidity=liquidity(pool).toString();
+            var pair=pair(pool);String in=pair.get(0),out=pair.get(1);result.put("tokenIn",in);result.put("tokenOut",out);
+            result.put("symbolIn",props.symbol(in));result.put("symbolOut",props.symbol(out));
+            result.put("decimalsIn",props.token(in).decimals());result.put("decimalsOut",props.token(out).decimals());
+            var prices=new LinkedHashMap<String,Object>();
+            for(var type:Order.Type.values()) {
+                var probe=new Order(chain.wallet(),in,BigInteger.ONE,BigInteger.ONE,chain.time()+3600,type,out,BigInteger.ONE,pool,BigInteger.ONE,Direction.ABOVE);
+                prices.put(type.name(),Map.of("windowSeconds",window(type),"priceRaw",twapPrice(probe).toString()));
+            }
+            result.put("liquidityRaw",liquidity);result.put("prices",prices);result.put("available",true);
+            } catch(RuntimeException unavailable) {
+                result.put("available",false);result.put("message","Verified TWAP data is unavailable for this pool; do not use it for an order.");
+            }
+            return (Map<String,Object>)result;
         }).toList();
     }
 
@@ -372,11 +409,12 @@ public class Orders {
     }
 
     /** Allowlist, per-trade cap and deadline from the swap policy, and the balance the order would sell. */
-    private void check(Order o) {
+    private void check(Order o) {check(o,chain.wallet());}
+    private void check(Order o,String owner) {
         var reasons = policy.check(new SwapIntent(o.tokenIn(), o.tokenOut(), o.amountIn(), o.minAmountOut(), o.nonce(),
                 o.deadline(), false), null, chain.time(), false);
         if (!reasons.isEmpty()) throw bad(String.join("; ", reasons));
-        BigInteger balance = erc20(o.tokenIn(), "balanceOf", new Address(chain.wallet()));
+        BigInteger balance = erc20(o.tokenIn(), "balanceOf", new Address(owner));
         if (balance.compareTo(o.amountIn()) < 0) {
             Token in = props.token(o.tokenIn());
             throw bad("the wallet holds " + in.format(balance) + " " + props.symbol(o.tokenIn()) + ", less than the order's "
@@ -384,14 +422,14 @@ public class Orders {
         }
     }
 
-    private BigInteger amount(Token in, String symbol, String amount) {
+    private BigInteger amount(Token in, String symbol, String amount,String owner) {
         if (amount == null || amount.isBlank()) throw bad("amount is required: " + symbol + " units, or a share of the balance like \"50%\"");
         String a = amount.trim();
         BigInteger raw;
         if (a.endsWith("%")) {
             BigDecimal pct = positive(a.substring(0, a.length() - 1), "amount");
             if (pct.compareTo(BigDecimal.valueOf(100)) > 0) throw bad("amount can't be more than 100% of the balance");
-            raw = new BigDecimal(erc20(in.address(), "balanceOf", new Address(chain.wallet()))).multiply(pct)
+            raw = new BigDecimal(erc20(in.address(), "balanceOf", new Address(owner))).multiply(pct)
                     .movePointLeft(2).setScale(0, RoundingMode.DOWN).toBigInteger();
         } else {
             raw = in.toRaw(positive(a, "amount").toPlainString());
@@ -443,14 +481,14 @@ public class Orders {
                 .orElseThrow(() -> bad("could not read the TWAP from oracle pool " + o.oracle()));
     }
 
-    private boolean nonceUsed(Order o) {
+    boolean nonceUsed(Order o) {
         BigInteger word = chain.call(IntentSigner.PERMIT2, new Function("nonceBitmap",
                         List.of(new Address(o.signer()), new Uint256(o.nonce().shiftRight(8))), List.of(new TypeReference<Uint256>() {})))
                 .map(v -> (BigInteger) v.get(0).getValue()).orElseThrow(() -> new IllegalStateException("Permit2 nonceBitmap reverted"));
         return word.testBit(o.nonce().intValue() & 0xff);
     }
 
-    private Optional<Log> filledLog(OrderRow r) throws IOException {
+    Optional<Log> filledLog(OrderRow r) throws IOException {
         var filter = new EthFilter(new DefaultBlockParameterNumber(r.signedBlock()), DefaultBlockParameterName.LATEST, settlement);
         filter.addSingleTopic(FILLED_TOPIC);
         filter.addSingleTopic(Numeric.toHexStringWithPrefixZeroPadded(Numeric.toBigInt(r.signer()), 64));

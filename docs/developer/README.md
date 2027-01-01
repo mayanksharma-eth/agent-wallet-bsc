@@ -237,14 +237,14 @@ adapters, not partnerships or claims of support on other chains. Adjacent
 Mandate-Solver is a separate Rust optimizer; no integration into this Java
 backend was found, so no CoW compatibility is claimed.
 
-The shared owner-controlled demo implements LIMIT and STOP_LOSS orders using
-MandateOrders/Permit2, fixed oracle/router allowlists, TWAP triggers and on-chain
-minimum output checks. Order authorization still uses the shared demo key;
-external-wallet tenant orders and tenant-safe cancellation must be implemented
-before `/v1/orders` or SDK limit/stop-loss methods can be exposed. A policy-bound
-stop-loss example cannot run safely on the tenant API today. The existing demo
-may be used separately with test funds and owner approval; it is not an example
-of the developer API.
+Tenant LIMIT and STOP_LOSS orders use `/v1/orders` when capabilities reports
+`orders.enabled=true`. The named external EOA signs an exact Permit2 witness;
+activation reserves the policy's shared token/USD budget before any allowance
+change. Cancellation of an active order requires a fresh wallet-signed proof
+and confirmed on-chain nonce invalidation. Scoped orders are excluded from the
+shared demo's list, signing, cancellation and solver paths. See [the order
+lifecycle](TENANT_ORDERS.md) for endpoints, signatures and uncertain outcomes.
+The published SDK 0.2 does not include order methods; use the documented HTTP API.
 
 MCP: `/sse` and `/mcp/message` expose existing WalletTools over SSE, with the
 original shared demo context, not developer Bearer scopes or tenant isolation.

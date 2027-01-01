@@ -35,9 +35,9 @@ public class DeveloperApiFilter extends OncePerRequestFilter {
     static final String PRINCIPAL = "mandate.principal";
     static final String REQUEST_ID = "mandate.requestId";
     private static final Logger log = LoggerFactory.getLogger(DeveloperApiFilter.class);
-    static final Set<String> GUEST_SCOPES = Set.of("policies:read", "policies:evaluate", "intents:read", "intents:write", "intents:simulate", "intents:authorize", "intents:execute", "executions:read", "sandbox:fund");
+    static final Set<String> GUEST_SCOPES = Set.of("policies:read", "policies:evaluate", "intents:read", "intents:write", "intents:simulate", "intents:authorize", "intents:execute", "executions:read", "sandbox:fund", "orders:read", "orders:write", "orders:authorize", "orders:execute", "orders:cancel");
     static final Set<String> APPLICATION_SCOPES = Set.of("policies:read", "policies:write", "policies:evaluate", "intents:read",
-            "intents:write", "intents:simulate", "intents:authorize", "intents:execute", "executions:read");
+            "intents:write", "intents:simulate", "intents:authorize", "intents:execute", "executions:read", "orders:read", "orders:write", "orders:authorize", "orders:execute", "orders:cancel");
     private static final Set<String> VALID_SCOPES = java.util.stream.Stream.concat(APPLICATION_SCOPES.stream(),java.util.stream.Stream.of("keys:manage","sandbox:fund")).collect(java.util.stream.Collectors.toUnmodifiableSet());
     private final List<ApiKey> keys;
     private final Set<String> origins;

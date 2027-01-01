@@ -90,7 +90,7 @@ Statuses run `DRAFT → OPEN → TRIGGERED → FILLED | CANCELLED | EXPIRED`.
 
 ## Follow-ups: known breaks
 
-**F1. The demo wallet's swaps, and all orders, are signed by the server-held key on the user's click.** The click is the approval, guarded by `OWNER_TOKEN` on the public demo. Swaps from a connected wallet no longer have this break: the user signs them in their own wallet. Orders still do, and are refused for a connected wallet.
+**F1. Shared-demo swaps and legacy orders use the server-held key on the user's click.** The click is guarded by `OWNER_TOKEN` on the public demo. Developer swaps and tenant orders require signatures produced by the named external wallet; their handlers never use the shared demo signing methods.
 
 ## Developer infrastructure
 
@@ -147,6 +147,29 @@ Tests: `ExecutionEvidenceTest`,
 `aTimedOutSendRetainsItsHashWithoutInventingSettlementOrRetrying`; SDK receipt
 validation and live-fork tests.
 
+
+## Tenant order invariants
+
+- Scoped orders use a permanent `execution_context=developer` marker and tenant
+  joins. Legacy list/read/sign/cancel/indexer/solver paths exclude those rows.
+  The shared demo and solver accounts cannot be used as tenant signers.
+- Only the external EOA signs the immutable Permit2 order witness. Activation
+  reserves the policy/version's token and USD input before setting the exact
+  combined allowance. Current policy, provider/output restrictions and fresh USD
+  admission are checked again before the one-time solver transition.
+- Active cancellation requires a fresh, single-use wallet proof. Confirmed nonce
+  invalidation and matching fill-history inspection precede reservation release;
+  a winning fill commits its input instead. Expiry of an active order requires
+  block time past its signed deadline on the same fork, not just the server clock.
+- Pending transaction observations persist by activation/fill/cancellation/cleanup
+  phase. UNKNOWN and interrupted operations retain holds and cannot automatically
+  resubmit. A fork reset retains the old hold for evidence review.
+- Oracle discovery reports unavailable pools individually with no usable price
+  fields; it never invents or substitutes a TWAP. Drafts still bind one exact
+  allowlisted oracle and the contract checks it at fill time.
+
+Tests: `DeveloperOrdersTest`, `ExternalOrderDraftTest`, existing contract tests,
+and the explicit real-fork `scripts/test-scoped-orders.mjs` integration.
 
 ## Developer ownership and disposable-fork onboarding
 

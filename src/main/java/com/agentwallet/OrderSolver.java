@@ -39,6 +39,8 @@ class OrderSolver {
         this.chain = new Chain(web3j, Credentials.create(props.orders().solverKey()), props.chainId(), settlementRpc);
     }
 
+    Chain settlementChain() {return chain;}
+
     @Scheduled(fixedDelay = 5000, initialDelay = 8000)
     public void tick() {
         for (OrderRow r : store.openOrders()) {

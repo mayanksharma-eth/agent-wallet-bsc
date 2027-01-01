@@ -124,6 +124,7 @@ wallet:
 
 # Developer credentials are SHA-256 digests, never wallet keys. Empty = no external API access.
 mandate:
+  developer-orders-enabled: ${MANDATE_DEVELOPER_ORDERS_ENABLED:false}
   usd-rpc-url: ${MANDATE_USD_RPC_URL:}
   usd-feeds: ${MANDATE_USD_FEEDS:}
   sandbox-funding-enabled: ${MANDATE_SANDBOX_FUNDING_ENABLED:false}

@@ -156,3 +156,23 @@ CREATE INDEX IF NOT EXISTS developer_spending_policy ON developer_spending(tenan
 
 ALTER TABLE developer_spending ADD COLUMN IF NOT EXISTS usd_micro VARCHAR(80);
 ALTER TABLE developer_spending ADD COLUMN IF NOT EXISTS valuation CLOB;
+
+-- A permanent context marker prevents legacy handlers or indexers from seeing scoped orders.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS execution_context VARCHAR(16) NOT NULL DEFAULT 'legacy';
+
+ALTER TABLE orders ALTER COLUMN status SET DATA TYPE VARCHAR(24);
+CREATE TABLE IF NOT EXISTS developer_orders (
+  order_id BIGINT PRIMARY KEY, tenant VARCHAR(128) NOT NULL,
+  policy_id VARCHAR(64) NOT NULL, policy_version INT NOT NULL,
+  fork_block BIGINT NOT NULL, settlement VARCHAR(42) NOT NULL,
+  evidence CLOB, created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS developer_orders_tenant ON developer_orders(tenant,order_id);
+CREATE TABLE IF NOT EXISTS developer_order_cancellations (
+  id VARCHAR(64) PRIMARY KEY, order_id BIGINT NOT NULL, tenant VARCHAR(128) NOT NULL,
+  request_nonce VARCHAR(66) NOT NULL, deadline BIGINT NOT NULL,
+  consumed BOOLEAN NOT NULL DEFAULT FALSE
+);
+CREATE INDEX IF NOT EXISTS developer_order_cancellations_expiry ON developer_order_cancellations(deadline);
+CREATE TABLE IF NOT EXISTS developer_resource_locks (name VARCHAR(64) PRIMARY KEY);
+MERGE INTO developer_resource_locks(name) KEY(name) VALUES('orders-capacity');

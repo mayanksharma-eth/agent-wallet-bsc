@@ -31,6 +31,9 @@ public class DeveloperController {
     private final String sandboxUrl;
     private DeveloperTelemetry telemetry;
     private DeveloperAccess access;
+    private DeveloperOrders orders;
+    @org.springframework.beans.factory.annotation.Autowired
+    void orders(DeveloperOrders orders) {this.orders=orders;}
     private UsdValuation valuation;
     @org.springframework.beans.factory.annotation.Autowired
     void valuation(UsdValuation valuation) {this.valuation=valuation;}
@@ -211,6 +214,7 @@ public class DeveloperController {
     @GetMapping("/capabilities") public Map<String,Object> capabilities() {
         var supported=new ArrayList<>(List.of("isolated_policy_sessions","token_unit_caps","slippage_limits","policy_evaluation","external_wallet_swap_intents","simulation","execution_records","developer_wallet_signin","developer_credentials","daily_token_limits","output_token_restrictions","protocol_restrictions"));
         var unavailable=new ArrayList<>(List.of("usd_limits","tenant_orders","production_execution","contract_enforced_swap_policies","safe","privy","cow_protocol"));
+        if(orders!=null && orders.enabled()) {supported.add("tenant_orders");unavailable.remove("tenant_orders");}
         if(valuation!=null && valuation.configured()) {supported.add("usd_limits");unavailable.remove("usd_limits");}
         if(access!=null && access.fundingEnabled()) supported.add("session_wallet_funding");else unavailable.add("session_wallet_funding");
         var result=new LinkedHashMap<String,Object>(Map.of("environment","sandbox","chainId",props.chainId(),"policyEnforcement","application", "walletAuthorization","external_eip712_signature",
@@ -218,6 +222,7 @@ public class DeveloperController {
                 "tokens",props.tokens(),"executionProviders",props.dexes().stream().map(WalletProperties.Dex::name).toList(),
                 "routing",engine.policy().routing(),"analyticsEnabled",telemetry!=null && telemetry.enabled()));
         result.put("usdValuation",Map.of("sourceChainId",56,"configured",valuation!=null && valuation.configured(),"tokens",valuation==null?List.of():valuation.tokens(),"basis","live_oracle_reference_input","freshnessRequired",true));
+        if(orders!=null) result.put("orders",orders.metadata());
         return result;
     }
     @GetMapping(value="/openapi.json",produces="application/json") public ClassPathResource openapi() { return new ClassPathResource("static/developer-openapi.json"); }

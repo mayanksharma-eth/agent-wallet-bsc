@@ -174,6 +174,10 @@ public class DeveloperStore {
         return db.sql("SELECT * FROM sandbox_sessions WHERE credential_hash=? AND redeemed=TRUE AND expires>?")
                 .params(credentialHash, now()).query((r,n) -> new SessionView(r.getString("id"), r.getString("policy_id"), r.getLong("expires"))).optional();
     }
+    long sessionExpiry(String id) {
+        return db.sql("SELECT expires FROM sandbox_sessions WHERE id=? AND expires>?").params(id,now()).query(Long.class).optional()
+                .orElseThrow(()->new DeveloperApiException(410,"SESSION_EXPIRED","Sandbox session expired; create a new one."));
+    }
     Optional<DeveloperApiFilter.Principal> credential(String digest) {
         return db.sql("SELECT tenant,scopes FROM developer_keys WHERE token_hash=? AND revoked=FALSE AND expires>?")
                 .params(digest,now()).query((r,n) -> new DeveloperApiFilter.Principal(r.getString("tenant"),
@@ -206,33 +210,55 @@ public class DeveloperStore {
                 .params(signature, row.tenant(), row.id()).update();
         if (changed == 0) throw new DeveloperApiException(409, "INTENT_STATE", "Intent cannot be authorized in its current state.");
     }
-    void start(IntentRow row) {start(row,null);}
-    void start(IntentRow row,UsdValuation.Quote valuation) {
+    record BudgetRequest(String id,String tenant,String policyId,int policyVersion,String token,BigInteger amount,long deadline) {}
+    private BudgetRequest budget(IntentRow row) {
+        return new BudgetRequest(row.id(),row.tenant(),row.policyId(),row.policyVersion(),row.draft().tokenIn(),row.draft().intent().amountIn(),row.draft().deadline());
+    }
+    private void activeBudgetPolicy(BudgetRequest request) {
+        var p=policy(request.tenant(),request.policyId());
+        if(p.revoked() || p.version()!=request.policyVersion()) throw new DeveloperApiException(409,"POLICY_CHANGED","Policy was changed or revoked after drafting; create a new authorization.");
+        if(request.deadline()<=now()) throw new DeveloperApiException(409,"INTENT_EXPIRED","Authorization expired; create a new one.");
+    }
+    /** The callback only changes SQL state on this transaction; it must never perform RPC side effects. */
+    void reserve(BudgetRequest request,UsdValuation.Quote valuation,Runnable transition) {
         transaction.executeWithoutResult(tx->{
-            lockPolicy(row.tenant(),row.policyId()); activePolicy(row);
-            String token=row.draft().tokenIn(); BigInteger amount=row.draft().intent().amountIn(); String day=day();
-            var constraints=constraints(row.tenant(),row.policyId());
+            lockPolicy(request.tenant(),request.policyId());activeBudgetPolicy(request);
+            String token=request.token();BigInteger amount=request.amount();String day=day();
+            var constraints=constraints(request.tenant(),request.policyId());
             if(constraints.usdLimited() && (!UsdValuation.fresh(valuation) || !valuation.token().equals(token) || !valuation.amountRaw().equals(amount.toString())))
                 throw new DeveloperApiException(503,"USD_PRICE_UNAVAILABLE","Fresh USD valuation is required before execution admission.");
-            var reasons=budgetReasons(row.tenant(),row.policyId(),token,amount,day,valuation);
+            var reasons=budgetReasons(request.tenant(),request.policyId(),token,amount,day,valuation);
             if(!reasons.isEmpty()) throw new DeveloperApiException(409,"DAILY_LIMIT",String.join("; ",reasons));
-            int changed = db.sql("UPDATE developer_intents SET status='EXECUTING' WHERE tenant=? AND id=? AND status='AUTHORIZED' AND signature IS NOT NULL")
-                    .params(row.tenant(), row.id()).update();
-            if (changed == 0) throw new DeveloperApiException(409, "EXECUTION_STARTED", "Execution already started or requires a wallet signature. Retrieve its status; do not resubmit.");
+            transition.run();
             db.sql("INSERT INTO developer_spending(intent_id,tenant,policy_id,bucket_day,token,amount_raw,state,created_at,usd_micro,valuation) VALUES(?,?,?,?,?,?,'HELD',?,?,?)")
-                    .param(row.id()).param(row.tenant()).param(row.policyId()).param(day).param(token).param(amount.toString()).param(now())
+                    .param(request.id()).param(request.tenant()).param(request.policyId()).param(day).param(token).param(amount.toString()).param(now())
                     .param(8,valuation==null?null:valuation.usdMicro(),java.sql.Types.VARCHAR)
                     .param(9,valuation==null?null:encode(valuation),java.sql.Types.CLOB).update();
         });
     }
-    void finish(IntentRow row, String status, Object execution) {
+    void start(IntentRow row) {start(row,null);}
+    void start(IntentRow row,UsdValuation.Quote valuation) {
+        reserve(budget(row),valuation,()->{
+            int changed=db.sql("UPDATE developer_intents SET status='EXECUTING' WHERE tenant=? AND id=? AND status='AUTHORIZED' AND signature IS NOT NULL")
+                    .params(row.tenant(),row.id()).update();
+            if(changed==0) throw new DeveloperApiException(409,"EXECUTION_STARTED","Execution already started or requires a wallet signature. Retrieve its status; do not resubmit.");
+        });
+    }
+    /** Atomically update resource state and its existing reservation; uncertainty never releases budget. */
+    void settleReservation(BudgetRequest request,String status,Runnable transition) {
         transaction.executeWithoutResult(tx->{
-            lockPolicy(row.tenant(),row.policyId());
-            db.sql("UPDATE developer_intents SET status=?,execution=?,signature=NULL WHERE tenant=? AND id=? AND status='EXECUTING'")
-                    .params(status, encode(execution), row.tenant(), row.id()).update();
-            String state=java.util.Set.of("FILLED","PARTIAL").contains(status)?"COMMITTED":"BLOCKED".equals(status)?"RELEASED":"HELD";
+            lockPolicy(request.tenant(),request.policyId());transition.run();
+            String state=java.util.Set.of("FILLED","PARTIAL").contains(status)?"COMMITTED"
+                    :java.util.Set.of("BLOCKED","CANCELLED","EXPIRED","POLICY_BLOCKED").contains(status)?"RELEASED":"HELD";
             db.sql("UPDATE developer_spending SET state=? WHERE tenant=? AND intent_id=? AND state='HELD'")
-                    .params(state,row.tenant(),row.id()).update();
+                    .params(state,request.tenant(),request.id()).update();
+        });
+    }
+    void finish(IntentRow row,String status,Object execution) {
+        settleReservation(budget(row),status,()->{
+            if(db.sql("UPDATE developer_intents SET status=?,execution=?,signature=NULL WHERE tenant=? AND id=? AND status='EXECUTING'")
+                    .params(status,encode(execution),row.tenant(),row.id()).update()!=1)
+                throw new DeveloperApiException(409,"EXECUTION_STATE","Execution already reached another state; retrieve its status.");
         });
     }
     void observedEvidence(IntentRow row, ExecutionEvidence.Snapshot evidence) {
@@ -314,31 +340,38 @@ public class DeveloperStore {
     List<String> budgetReasons(String tenant,String policyId,String token,BigInteger amount,UsdValuation.Quote quote) {
         return transaction.execute(tx->{lockPolicy(tenant,policyId);return budgetReasons(tenant,policyId,token,amount,day(),quote);});
     }
-    Map<String,Object> admission(IntentRow row) {
+    Map<String,Object> admission(IntentRow row) {return reservation(row.tenant(),row.id());}
+    Map<String,Object> reservation(String tenant,String id) {
         return db.sql("SELECT bucket_day,token,amount_raw,state,usd_micro,valuation FROM developer_spending WHERE tenant=? AND intent_id=?")
-                .params(row.tenant(),row.id()).query((r,n)->{
+                .params(tenant,id).query((r,n)->{
                     var result=new java.util.LinkedHashMap<String,Object>();
                     result.put("utcDay",r.getString(1));result.put("token",r.getString(2));result.put("amountRaw",r.getString(3));result.put("state",r.getString(4));
                     if(r.getString(5)!=null) result.put("usdMicro",r.getString(5));
                     if(r.getString(6)!=null) result.put("valuation",decode(r.getString(6),Object.class));return (Map<String,Object>)result;
                 }).optional().orElse(null);
     }
-    /** Reprice immediately before the first wallet side effect. Holds can increase, never decrease on price moves. */
+    /** Reprice before a wallet side effect. Holds can increase, never decrease on price moves. */
     void refreshBudget(SwapIntent intent,String wallet,UsdValuation.Quote quote) {
         var row=db.sql("SELECT * FROM developer_intents WHERE id=?").param(intent.nonce().toString()).query((r,n)->row(r)).optional().orElseThrow(DeveloperApiException::notFound);
+        refreshReservation(budget(row),quote,()->executionBinding(intent,wallet,true));
+    }
+    void refreshReservation(BudgetRequest request,UsdValuation.Quote quote,Runnable verification) {
         transaction.executeWithoutResult(tx->{
-            lockPolicy(row.tenant(),row.policyId());executionBinding(intent,wallet,true);
-            var limits=constraints(row.tenant(),row.policyId());if(!limits.usdLimited()) return;
-            if(!UsdValuation.fresh(quote) || !quote.token().equals(row.draft().tokenIn()) || !quote.amountRaw().equals(intent.amountIn().toString()))
+            lockPolicy(request.tenant(),request.policyId());activeBudgetPolicy(request);verification.run();
+            if(db.sql("SELECT count(*) FROM developer_spending WHERE tenant=? AND intent_id=? AND policy_id=? AND token=? AND amount_raw=? AND state='HELD'")
+                    .params(request.tenant(),request.id(),request.policyId(),request.token(),request.amount().toString()).query(Integer.class).single()!=1)
+                throw new DeveloperApiException(409,"ADMISSION_REQUIRED","The exact durable input reservation is required before execution.");
+            var limits=constraints(request.tenant(),request.policyId());if(!limits.usdLimited()) return;
+            if(!UsdValuation.fresh(quote) || !quote.token().equals(request.token()) || !quote.amountRaw().equals(request.amount().toString()))
                 throw new DeveloperApiException(503,"USD_PRICE_UNAVAILABLE","Fresh USD valuation is required at the execution checkpoint.");
             String previous=db.sql("SELECT usd_micro FROM developer_spending WHERE tenant=? AND intent_id=? AND state='HELD'")
-                    .params(row.tenant(),row.id()).query(String.class).optional().orElseThrow(()->new DeveloperApiException(409,"USD_ACCOUNTING","An admitted USD reservation is required."));
+                    .params(request.tenant(),request.id()).query(String.class).optional().orElseThrow(()->new DeveloperApiException(409,"USD_ACCOUNTING","An admitted USD reservation is required."));
             String peak=new BigInteger(previous).max(new BigInteger(quote.usdMicro())).toString();
             var reserved=new UsdValuation.Quote(quote.token(),quote.amountRaw(),peak,quote.price(),quote.sourceChainId());
-            var reasons=budgetReasons(row.tenant(),row.policyId(),row.draft().tokenIn(),intent.amountIn(),day(),reserved,row.id());
+            var reasons=budgetReasons(request.tenant(),request.policyId(),request.token(),request.amount(),day(),reserved,request.id());
             if(!reasons.isEmpty()) throw new DeveloperApiException(409,"USD_LIMIT",String.join("; ",reasons));
             db.sql("UPDATE developer_spending SET usd_micro=?,valuation=? WHERE tenant=? AND intent_id=? AND state='HELD'")
-                    .params(peak,encode(quote),row.tenant(),row.id()).update();
+                    .params(peak,encode(quote),request.tenant(),request.id()).update();
         });
     }
     /** Reserve before mutation. In-flight/ambiguous requests stay reserved across restarts. */

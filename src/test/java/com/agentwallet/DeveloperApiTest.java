@@ -446,4 +446,30 @@ class DeveloperApiTest {
         assertThat(store.admission(store.intent("tenant_a",b)).get("valuation").toString()).contains("usdMicro=450000000");
     }
 
+    @Test void scopedOrderRowsCannotBeReadSignedCancelledOrIndexedByLegacyStoreMethods() {
+        var legacy=new Store(db);
+        var order=new Order(VISITOR,WBNB,ONE,BigInteger.valueOf(99),DeveloperStore.now()+3600,Order.Type.LIMIT,USDT,ONE,
+                props().orders().oraclePools().getFirst(),ONE,Order.Direction.ABOVE);
+        long scoped=legacy.insertDeveloperDraft(order),shared=legacy.insertDraft(order);
+        assertThat(legacy.order(scoped)).isEmpty();assertThat(legacy.order(shared)).isPresent();
+        assertThat(legacy.orders(10)).extracting(Store.OrderRow::id).containsExactly(shared);
+        assertThat(legacy.signOrder(scoped,"0x"+"a".repeat(130),100)).isFalse();
+        assertThat(legacy.moveOrder(scoped,List.of("DRAFT"),"CANCELLED",null,null,"foreign cancellation")).isFalse();
+        legacy.noteOrder(scoped,"foreign note");
+        assertThat(db.sql("SELECT status FROM orders WHERE id=?").param(scoped).query(String.class).single()).isEqualTo("DRAFT");
+        assertThat(legacy.signOrder(shared,"0x"+"a".repeat(130),100)).isTrue();
+        assertThat(legacy.openOrders()).extracting(Store.OrderRow::id).containsExactly(shared);
+    }
+    @Test void sharedReservationRollsBackTheResourceTransitionWhenAdmissionFails() throws Exception {
+        String p=policy(),id=draft(p);authorize(id);
+        var request=new DeveloperStore.BudgetRequest("order-test", "tenant_a",p,1,"BNB",ONE,DeveloperStore.now()+3600);
+        assertThatThrownBy(()->store.reserve(request,null,()->{
+            db.sql("UPDATE developer_intents SET status='EXECUTING' WHERE id=?").param(id).update();
+            throw new IllegalStateException("failed SQL resource admission");
+        })).hasMessageContaining("failed SQL resource admission");
+        assertThat(store.intent("tenant_a",id).status()).isEqualTo("AUTHORIZED");
+        assertThat(store.reservation("tenant_a","order-test")).isNull();
+        assertThat(db.sql("SELECT count(*) FROM developer_spending").query(Integer.class).single()).isZero();
+    }
+
 }

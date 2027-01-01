@@ -71,17 +71,30 @@ profile, including mobile import, cancellation and actual signed fork settlement
   settlement passed through the supplied-provider adapter. This is EIP-1193
   interoperability, not a claim of a live hosted Privy account test.
 
+## Tenant orders — implementation verified on 2027-01-01
+
+- Externally signed Permit2 LIMIT/STOP_LOSS witnesses, tenant/scoped lifecycle,
+  exact combined allowance and separate legacy execution context.
+- Atomic shared token/USD reservations, current policy/provider checks before
+  fill, single-use wallet cancellation and confirmed nonce invalidation.
+- Unknown outcomes and fork resets retain holds; active expiry follows chain
+  time. Oracle discovery reports unavailable pools without fabricated prices.
+- 106 Java tests pass. Actual fork authorization/activation/cancellation for both
+  order types, a solver fill and full app restart persistence passed. See
+  [local verification](orders-local-verification.json) and
+  [HTTP lifecycle documentation](TENANT_ORDERS.md).
+- Public access is controlled by `orders.enabled` in capabilities. The default
+  deployment flag is false; rollout evidence is recorded in LIVE_DEPLOYMENT.md.
+  SDK 0.2 is published and immutable; this order API currently uses HTTP.
+
 ## Next dependent increments
 
-1. Tenant-owned limit/stop-loss orders reusing the existing order contract and
-   solver. External financial signatures, tenant-safe cancellation, legacy-route
-   isolation and policy/version admission must be enforced before public access.
-2. Wallet/provider adapters: ERC-1271/Safe authorization and externally supplied
+1. Wallet/provider adapters: ERC-1271/Safe authorization and externally supplied
    EIP-1193/Privy providers. Check chain support before a CoW adapter; do not
    pretend the current BSC fork provides an unsupported settlement protocol.
-3. Settlement reconciliation, operator/tenant observability, retention controls,
+2. Settlement reconciliation, operator/tenant observability, retention controls,
    multi-process-safe persistence/rate limits and tenant-aware MCP access.
-4. Expand generated portal/SDK examples, conversion observations and complete
+3. Expand generated portal/SDK examples, conversion observations and complete
    public/browser/mobile verification. Keep independent audit and mainnet
    readiness distinct from software tests.
 

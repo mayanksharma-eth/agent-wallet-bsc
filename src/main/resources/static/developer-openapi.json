@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Mandate Sandbox Developer API",
-    "version": "1.3.0",
-    "description": "Fork-only adapters to existing services. No production wallet support, tenant orders or cryptographically verifiable receipts. Sessions are policy-locked; execution requires the external wallet signature. All requests are limited to 64 KiB. Public traffic is limited to 20/min/address and credentials to 120/min/tenant in one process."
+    "version": "1.4.0",
+    "description": "Fork-only adapters to existing services. Tenant orders require orders.enabled in capabilities. No production wallet support or cryptographically verifiable receipts. Sessions are policy-locked; financial authorization requires the external wallet signature. All requests are limited to 64 KiB. Public traffic is limited to 20/min/address and credentials to 120/min/tenant in one process."
   },
   "servers": [
     {
@@ -4027,7 +4027,12 @@
                         "intents:simulate",
                         "intents:authorize",
                         "intents:execute",
-                        "executions:read"
+                        "executions:read",
+                        "orders:read",
+                        "orders:write",
+                        "orders:authorize",
+                        "orders:execute",
+                        "orders:cancel"
                       ]
                     }
                   },
@@ -5126,6 +5131,1274 @@
           }
         ]
       }
+    },
+    "/v1/orders": {
+      "post": {
+        "operationId": "createOrder",
+        "summary": "Draft an externally authorized tenant LIMIT or STOP_LOSS order",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or expired credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope or origin denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State, policy or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Session reference expired or redeemed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Unknown settlement or provider failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Backend unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires scope `orders:write`. Tenant ownership is checked independently.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{8,128}$"
+            },
+            "description": "Persisted per tenant/path/key. Do not change keys to retry an ambiguous execution."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "policyId",
+                  "wallet",
+                  "order"
+                ],
+                "properties": {
+                  "policyId": {
+                    "type": "string"
+                  },
+                  "wallet": {
+                    "type": "string",
+                    "pattern": "^0x[0-9a-fA-F]{40}$"
+                  },
+                  "order": {
+                    "$ref": "#/components/schemas/OrderRequest"
+                  },
+                  "allowImmediateTrigger": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "expiresInSeconds": {
+                    "type": "integer",
+                    "minimum": 60,
+                    "maximum": 2592000,
+                    "default": 3600
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listOrders",
+        "summary": "List own orders without signatures",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "items",
+                    "offset",
+                    "limit",
+                    "hasMore"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/OrderResource"
+                      }
+                    },
+                    "offset": {
+                      "type": "integer"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or expired credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope or origin denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State, policy or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Session reference expired or redeemed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Unknown settlement or provider failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Backend unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires scope `orders:read`. Tenant ownership is checked independently.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000,
+              "default": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ]
+      }
+    },
+    "/v1/orders/oracles": {
+      "get": {
+        "operationId": "getOrderOracles",
+        "summary": "Read exact verified TWAPs; unavailable pools have available=false and no prices",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "chainId",
+                    "oracles"
+                  ],
+                  "properties": {
+                    "chainId": {
+                      "const": 31337
+                    },
+                    "oracles": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/OrderOracle"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or expired credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope or origin denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State, policy or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Session reference expired or redeemed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Unknown settlement or provider failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Backend unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires scope `orders:read`. Tenant ownership is checked independently."
+      }
+    },
+    "/v1/orders/{id}": {
+      "get": {
+        "operationId": "getOrder",
+        "summary": "Read own order, spending admission and RPC observations",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or expired credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope or origin denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State, policy or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Session reference expired or redeemed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Unknown settlement or provider failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Backend unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires scope `orders:read`. Tenant ownership is checked independently.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          }
+        ]
+      }
+    },
+    "/v1/orders/{id}/authorize": {
+      "post": {
+        "operationId": "authorizeOrder",
+        "summary": "Prepare Permit2 witness or submit the named EOA signature",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "id",
+                        "wallet",
+                        "status",
+                        "typedData"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9]{1,78}$"
+                        },
+                        "wallet": {
+                          "type": "string",
+                          "pattern": "^0x[0-9a-fA-F]{40}$"
+                        },
+                        "status": {
+                          "enum": [
+                            "DRAFT",
+                            "AUTHORIZED",
+                            "APPROVING",
+                            "OPEN",
+                            "EXECUTING",
+                            "CANCELLING",
+                            "FILLED",
+                            "CANCELLED",
+                            "EXPIRED",
+                            "UNKNOWN",
+                            "RESET"
+                          ]
+                        },
+                        "typedData": {
+                          "$ref": "#/components/schemas/OrderTypedData"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "id",
+                        "status"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9]{1,78}$"
+                        },
+                        "status": {
+                          "const": "AUTHORIZED"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or expired credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope or origin denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State, policy or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Session reference expired or redeemed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Unknown settlement or provider failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Backend unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires scope `orders:authorize`. Tenant ownership is checked independently.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{8,128}$"
+            },
+            "description": "Persisted per tenant/path/key. Do not change keys to retry an ambiguous execution."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [],
+                "properties": {
+                  "signature": {
+                    "type": "string",
+                    "pattern": "^0x[0-9a-fA-F]{130}$"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/orders/{id}/activate": {
+      "post": {
+        "operationId": "activateOrder",
+        "summary": "Reserve shared token/USD budget and activate once",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or expired credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope or origin denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State, policy or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Session reference expired or redeemed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Unknown settlement or provider failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Backend unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires scope `orders:execute`. Tenant ownership is checked independently.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{8,128}$"
+            },
+            "description": "Persisted per tenant/path/key. Do not change keys to retry an ambiguous execution."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [],
+                "properties": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/orders/{id}/cancel": {
+      "post": {
+        "operationId": "cancelOrder",
+        "summary": "Discard inactive draft, prepare wallet cancellation proof, or invalidate nonce once",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "id",
+                        "wallet",
+                        "status",
+                        "typedData",
+                        "challengeId"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9]{1,78}$"
+                        },
+                        "wallet": {
+                          "type": "string",
+                          "pattern": "^0x[0-9a-fA-F]{40}$"
+                        },
+                        "status": {
+                          "enum": [
+                            "DRAFT",
+                            "AUTHORIZED",
+                            "APPROVING",
+                            "OPEN",
+                            "EXECUTING",
+                            "CANCELLING",
+                            "FILLED",
+                            "CANCELLED",
+                            "EXPIRED",
+                            "UNKNOWN",
+                            "RESET"
+                          ]
+                        },
+                        "typedData": {
+                          "$ref": "#/components/schemas/OrderTypedData"
+                        },
+                        "challengeId": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "$ref": "#/components/schemas/OrderResource"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or expired credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope or origin denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State, policy or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Session reference expired or redeemed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Unknown settlement or provider failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Backend unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires scope `orders:cancel`. Tenant ownership is checked independently.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{8,128}$"
+            },
+            "description": "Persisted per tenant/path/key. Do not change keys to retry an ambiguous execution."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [],
+                    "properties": {}
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "challengeId",
+                      "signature"
+                    ],
+                    "properties": {
+                      "challengeId": {
+                        "type": "string"
+                      },
+                      "signature": {
+                        "type": "string",
+                        "pattern": "^0x[0-9a-fA-F]{130}$"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5738,6 +7011,58 @@
                 "const": true
               }
             }
+          },
+          "orders": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "enabled",
+              "settlement",
+              "permit2",
+              "orderTypes",
+              "maximumExpirySeconds",
+              "maximumActivePerTenant",
+              "autoFill",
+              "authorization",
+              "contractEnforcement"
+            ],
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "settlement": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{40}$"
+              },
+              "permit2": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{40}$"
+              },
+              "orderTypes": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "LIMIT",
+                    "STOP_LOSS"
+                  ]
+                }
+              },
+              "maximumExpirySeconds": {
+                "const": 2592000
+              },
+              "maximumActivePerTenant": {
+                "const": 50
+              },
+              "autoFill": {
+                "const": true
+              },
+              "authorization": {
+                "const": "external_permit2_witness_signature"
+              },
+              "contractEnforcement": {
+                "const": "signed_terms_only"
+              }
+            }
           }
         }
       },
@@ -5919,7 +7244,12 @@
                 "intents:simulate",
                 "intents:authorize",
                 "intents:execute",
-                "executions:read"
+                "executions:read",
+                "orders:read",
+                "orders:write",
+                "orders:authorize",
+                "orders:execute",
+                "orders:cancel"
               ]
             }
           },
@@ -6237,6 +7567,387 @@
           },
           "valuation": {
             "$ref": "#/components/schemas/UsdQuote"
+          }
+        }
+      },
+      "OrderRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderType",
+          "tokenIn",
+          "tokenOut",
+          "amount",
+          "priceToken",
+          "direction"
+        ],
+        "properties": {
+          "orderType": {
+            "enum": [
+              "LIMIT",
+              "STOP_LOSS"
+            ]
+          },
+          "tokenIn": {
+            "type": "string"
+          },
+          "tokenOut": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^[0-9]{1,78}(\\.[0-9]{1,18})?$"
+          },
+          "priceToken": {
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "rises",
+              "drops"
+            ]
+          },
+          "triggerPrice": {
+            "type": "string",
+            "pattern": "^[0-9]{1,78}(\\.[0-9]{1,18})?$"
+          },
+          "triggerChangePercent": {
+            "type": "string",
+            "pattern": "^[0-9]{1,78}(\\.[0-9]{1,18})?$"
+          },
+          "slippageBps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "triggerPrice"
+            ],
+            "not": {
+              "required": [
+                "triggerChangePercent"
+              ]
+            }
+          },
+          {
+            "required": [
+              "triggerChangePercent"
+            ],
+            "not": {
+              "required": [
+                "triggerPrice"
+              ]
+            }
+          }
+        ]
+      },
+      "OrderTerms": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "signer",
+          "tokenIn",
+          "tokenOut",
+          "oracle",
+          "amountIn",
+          "minAmountOut",
+          "nonce",
+          "triggerPrice",
+          "deadline",
+          "orderType",
+          "direction"
+        ],
+        "properties": {
+          "signer": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$"
+          },
+          "tokenIn": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$"
+          },
+          "tokenOut": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$"
+          },
+          "oracle": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$"
+          },
+          "amountIn": {
+            "type": "string",
+            "pattern": "^[0-9]{1,78}$"
+          },
+          "minAmountOut": {
+            "type": "string",
+            "pattern": "^[0-9]{1,78}$"
+          },
+          "nonce": {
+            "type": "string",
+            "pattern": "^[0-9]{1,78}$"
+          },
+          "triggerPrice": {
+            "type": "string",
+            "pattern": "^[0-9]{1,78}$"
+          },
+          "deadline": {
+            "type": "integer"
+          },
+          "orderType": {
+            "enum": [
+              "LIMIT",
+              "STOP_LOSS"
+            ]
+          },
+          "direction": {
+            "enum": [
+              "ABOVE",
+              "BELOW"
+            ]
+          }
+        }
+      },
+      "OrderResource": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "policyId",
+          "policyVersion",
+          "status",
+          "chainId",
+          "forkBlock",
+          "settlement",
+          "order",
+          "summary",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9]{1,78}$"
+          },
+          "policyId": {
+            "type": "string"
+          },
+          "policyVersion": {
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "DRAFT",
+              "AUTHORIZED",
+              "APPROVING",
+              "OPEN",
+              "EXECUTING",
+              "CANCELLING",
+              "FILLED",
+              "CANCELLED",
+              "EXPIRED",
+              "UNKNOWN",
+              "RESET"
+            ]
+          },
+          "chainId": {
+            "const": 31337
+          },
+          "forkBlock": {
+            "type": "integer"
+          },
+          "settlement": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$"
+          },
+          "order": {
+            "$ref": "#/components/schemas/OrderTerms"
+          },
+          "summary": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "transactionHash": {
+            "type": "string"
+          },
+          "realizedOut": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "chainEvidence": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ChainEvidence"
+            }
+          },
+          "spendingAdmission": {
+            "$ref": "#/components/schemas/SpendingAdmission"
+          }
+        }
+      },
+      "OrderTypedData": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "domain",
+          "primaryType",
+          "types",
+          "message"
+        ],
+        "properties": {
+          "domain": {
+            "type": "object",
+            "required": [
+              "name",
+              "chainId",
+              "verifyingContract"
+            ],
+            "properties": {
+              "name": {
+                "enum": [
+                  "Permit2",
+                  "MandateOrderCancellation"
+                ]
+              },
+              "chainId": {
+                "const": 31337
+              },
+              "verifyingContract": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{40}$"
+              },
+              "version": {
+                "const": "1"
+              }
+            }
+          },
+          "primaryType": {
+            "enum": [
+              "PermitWitnessTransferFrom",
+              "CancelOrder"
+            ]
+          },
+          "types": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "type"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "message": {
+            "type": "object"
+          }
+        }
+      },
+      "OrderOracle": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pool",
+          "available"
+        ],
+        "properties": {
+          "pool": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "tokenIn": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$"
+          },
+          "tokenOut": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$"
+          },
+          "symbolIn": {
+            "type": "string"
+          },
+          "symbolOut": {
+            "type": "string"
+          },
+          "decimalsIn": {
+            "type": "integer"
+          },
+          "decimalsOut": {
+            "type": "integer"
+          },
+          "liquidityRaw": {
+            "type": "string",
+            "pattern": "^[0-9]{1,78}$"
+          },
+          "prices": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "LIMIT",
+              "STOP_LOSS"
+            ],
+            "properties": {
+              "LIMIT": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "windowSeconds",
+                  "priceRaw"
+                ],
+                "properties": {
+                  "windowSeconds": {
+                    "type": "integer"
+                  },
+                  "priceRaw": {
+                    "type": "string",
+                    "pattern": "^[0-9]{1,78}$"
+                  }
+                }
+              },
+              "STOP_LOSS": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "windowSeconds",
+                  "priceRaw"
+                ],
+                "properties": {
+                  "windowSeconds": {
+                    "type": "integer"
+                  },
+                  "priceRaw": {
+                    "type": "string",
+                    "pattern": "^[0-9]{1,78}$"
+                  }
+                }
+              }
+            }
           }
         }
       }

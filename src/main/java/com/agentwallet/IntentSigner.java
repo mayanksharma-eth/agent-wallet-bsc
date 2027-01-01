@@ -67,6 +67,16 @@ public class IntentSigner {
         return Hash.sha3(concat(new byte[] {0x19, 0x01}, permit2Domain, structHash));
     }
 
+    public String recoverOrder(Order order,String spender,String signature) throws SignatureException {
+        return recoverHash(orderDigest(order,spender),signature);
+    }
+    String recoverHash(byte[] digest,String signature) throws SignatureException {
+        byte[] sig=Numeric.hexStringToByteArray(signature);
+        if(sig.length!=65) throw new SignatureException("Expected a 65-byte EOA signature.");
+        byte v=sig[64]<27?(byte)(sig[64]+27):sig[64];
+        var data=new Sign.SignatureData(v,Arrays.copyOfRange(sig,0,32),Arrays.copyOfRange(sig,32,64));
+        return Keys.toChecksumAddress(Keys.getAddress(Sign.signedMessageHashToKey(digest,data)));
+    }
     public String signOrder(Order o, String spender) {
         Sign.SignatureData s = Sign.signMessage(orderDigest(o, spender), key, false);
         return Numeric.toHexString(concat(s.getR(), s.getS(), s.getV()));

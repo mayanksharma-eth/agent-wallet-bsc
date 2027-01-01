@@ -101,36 +101,38 @@ public class Store {
         jdbc.sql("DELETE FROM waitlist WHERE email = ?").param(email).update();
     }
 
-    public long insertDraft(Order o) {
+    public long insertDraft(Order o) {return insertDraft(o,"legacy");}
+    long insertDeveloperDraft(Order o) {return insertDraft(o,"developer");}
+    private long insertDraft(Order o,String context) {
         var keys = new GeneratedKeyHolder();
         Instant now = Instant.now();
         jdbc.sql("""
                 INSERT INTO orders (created_at, updated_at, status, order_type, signer, token_in, token_out, amount_in,
-                                    min_amount_out, oracle, trigger_price, direction, nonce, deadline)
-                VALUES (?, ?, 'DRAFT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")
+                                    min_amount_out, oracle, trigger_price, direction, nonce, deadline, execution_context)
+                VALUES (?, ?, 'DRAFT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")
                 .params(now, now, o.orderType().name(), o.signer(), o.tokenIn(), o.tokenOut(), o.amountIn().toString(),
                         o.minAmountOut().toString(), o.oracle(), o.triggerPrice().toString(), o.direction().name(),
-                        o.nonce().toString(), o.deadline())
+                        o.nonce().toString(), o.deadline(),context)
                 .update(keys, "id");
         return keys.getKey().longValue();
     }
 
     public Optional<OrderRow> order(long id) {
-        return jdbc.sql("SELECT * FROM orders WHERE id = ?").param(id).query(OrderRow.class).optional();
+        return jdbc.sql("SELECT * FROM orders WHERE execution_context='legacy' AND id = ?").param(id).query(OrderRow.class).optional();
     }
 
     public List<OrderRow> orders(int limit) {
-        return jdbc.sql("SELECT * FROM orders ORDER BY id DESC LIMIT ?").param(limit).query(OrderRow.class).list();
+        return jdbc.sql("SELECT * FROM orders WHERE execution_context='legacy' ORDER BY id DESC LIMIT ?").param(limit).query(OrderRow.class).list();
     }
 
     /** Signed orders still waiting to fill: what an order book would publish to solvers. */
     public List<OrderRow> openOrders() {
-        return jdbc.sql("SELECT * FROM orders WHERE status IN ('OPEN', 'TRIGGERED') ORDER BY id").query(OrderRow.class).list();
+        return jdbc.sql("SELECT * FROM orders WHERE execution_context='legacy' AND status IN ('OPEN', 'TRIGGERED') ORDER BY id").query(OrderRow.class).list();
     }
 
     /** DRAFT → OPEN. False if it was no longer a draft. */
     public boolean signOrder(long id, String signature, long block) {
-        return jdbc.sql("UPDATE orders SET status = 'OPEN', signature = ?, signed_block = ?, updated_at = ? WHERE id = ? AND status = 'DRAFT'")
+        return jdbc.sql("UPDATE orders SET status = 'OPEN', signature = ?, signed_block = ?, updated_at = ? WHERE execution_context='legacy' AND id = ? AND status = 'DRAFT'")
                 .params(signature, block, Instant.now(), id).update() == 1;
     }
 
@@ -139,14 +141,14 @@ public class Store {
         return jdbc.sql("""
                 UPDATE orders SET status = :status, tx_hash = COALESCE(:txHash, tx_hash),
                        realized_out = COALESCE(:realizedOut, realized_out), reasons = :reasons, updated_at = :now
-                WHERE id = :id AND status IN (:from)""")
+                WHERE execution_context='legacy' AND id = :id AND status IN (:from)""")
                 .param("status", status).param("txHash", txHash).param("realizedOut", realizedOut)
                 .param("reasons", reasons).param("now", Instant.now()).param("id", id).param("from", from).update() == 1;
     }
 
     /** The latest word on an open order, e.g. why a triggered order is still waiting. */
     public void noteOrder(long id, String reasons) {
-        jdbc.sql("UPDATE orders SET reasons = ?, updated_at = ? WHERE id = ?").params(reasons, Instant.now(), id).update();
+        jdbc.sql("UPDATE orders SET reasons = ?, updated_at = ? WHERE execution_context='legacy' AND id = ?").params(reasons, Instant.now(), id).update();
     }
 
     /** Idempotent: re-indexing the same log is a no-op. */

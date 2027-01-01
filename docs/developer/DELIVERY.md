@@ -62,8 +62,8 @@ every execution additionally needs its named external wallet's signature.
 - `GET /v1/executions/{id}` — Read tenant application record; blockchain evidence is the transaction hash
 - `GET /v1/executions/{id}/receipt` — Read tenant application record; blockchain evidence is the transaction hash
 
-Unsupported `/v1/orders` routes return structured 404s; no fabricated order or
-stop-loss success endpoints were added. GET health reports application liveness,
+Tenant LIMIT/STOP_LOSS routes are documented in [TENANT_ORDERS.md](TENANT_ORDERS.md)
+and require `orders.enabled=true` in capabilities. GET health reports application liveness,
 not RPC readiness. The complete schema is served at `/v1/openapi.json`.
 
 ## SDK methods and adapters
@@ -176,9 +176,8 @@ There is no external analytics provider or public cross-tenant metrics endpoint.
 
 - Disposable browser wallets and funding are implemented in the onboarding
   follow-up; custody/import of real wallet keys is not provided.
-- No tenant limit/stop-loss API or SDK methods: existing orders still use the
-  owner-controlled shared demo. External order authorization and tenant-safe
-  cancellation need implementation first.
+- Tenant LIMIT/STOP_LOSS orders use externally signed Permit2 witnesses and
+  wallet-authorized cancellation. Published SDK 0.2 has no order methods.
 - No USD valuation, rolling daily ledger, per-tenant protocol/output-token list,
   transfer execution, auto-approval thresholds, Safe/ERC-1271, Privy or CoW adapter.
 - No mainnet support or independently verified production contract addresses,

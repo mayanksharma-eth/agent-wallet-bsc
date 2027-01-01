@@ -98,6 +98,7 @@ public class WalletService {
     private final Map<String, SwapDraft> drafts = new ConcurrentHashMap<>();
     // ponytail: one small entry per wallet that ever signed, never pruned; fine for a demo that restarts
     private final Map<String, Object> locks = new ConcurrentHashMap<>();
+    Object walletLock(String address) {return locks.computeIfAbsent(address.toLowerCase(java.util.Locale.ROOT),k->new Object());}
     private final Map<String, Snapshot> snapshots = new ConcurrentHashMap<>();
 
     public WalletService(WalletProperties props, Chain chain, Dexes dexes, IntentSigner signer,
@@ -304,7 +305,7 @@ public class WalletService {
             throw new IllegalArgumentException("The server solver wallet is unavailable for visitor execution.");
         Chain me = account(wallet);
         // one swap at a time per wallet: they share its transaction nonces and allowances
-        synchronized (locks.computeIfAbsent(me.wallet(), k -> new Object())) {
+        synchronized (walletLock(me.wallet())) {
             return execute(intent, signature, me, developerAdmission);
         }
     }
