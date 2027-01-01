@@ -1,0 +1,32 @@
+{
+  "package": "mandate-fund-sdk",
+  "version": "0.3.0",
+  "sourceCommit": "25a2dae9088f238e798fc12fe84d73c146041a3d",
+  "integrity": "sha512-fq/liOIUn/6KFoAOoxyFKThGxvLHeO7Fi/r2zIb/6ERdZ9vxE9e9frXQHMXPetjDx8utemSbH3sPBTlOxboRnw==",
+  "sha256": "a75bc226253f6bd38977ec5529ebc5de5b9b7a3611cc77d86fd6daacacf48a7a",
+  "publishedAt": "2027-01-01T13:15:58.678Z",
+  "verifiedAt": "2027-01-01T13:16:48.019403+00:00",
+  "registry": "https://www.npmjs.com/package/mandate-fund-sdk/v/0.3.0",
+  "latest": "0.3.0",
+  "checks": [
+    "registry integrity matches frozen archive",
+    "fresh registry install and lockfile integrity",
+    "ESM and both adapter exports",
+    "six installed adapter regressions",
+    "public provider example TypeScript declarations",
+    "live HTTPS guest policy rejection"
+  ],
+  "offlineTests": {
+    "passed": 26,
+    "optionalSkipped": 2
+  },
+  "ci": {
+    "sourceCommit": "25a2dae9088f238e798fc12fe84d73c146041a3d",
+    "allFiveJobsPassed": true
+  },
+  "limitations": [
+    "Supplied authenticated provider only; no hosted Privy provisioning or hosted account test",
+    "Fork chain 31337 only",
+    "No SDK tenant-order methods; orders use HTTP"
+  ]
+}

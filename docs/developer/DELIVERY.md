@@ -177,7 +177,7 @@ There is no external analytics provider or public cross-tenant metrics endpoint.
 - Disposable browser wallets and funding are implemented in the onboarding
   follow-up; custody/import of real wallet keys is not provided.
 - Tenant LIMIT/STOP_LOSS orders use externally signed Permit2 witnesses and
-  wallet-authorized cancellation. Published SDK 0.2 has no order methods.
+  wallet-authorized cancellation. Published SDK 0.3 has no order methods.
 - No USD valuation, rolling daily ledger, per-tenant protocol/output-token list,
   transfer execution, auto-approval thresholds, Safe/ERC-1271, Privy or CoW adapter.
 - No mainnet support or independently verified production contract addresses,

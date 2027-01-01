@@ -244,7 +244,7 @@ change. Cancellation of an active order requires a fresh wallet-signed proof
 and confirmed on-chain nonce invalidation. Scoped orders are excluded from the
 shared demo's list, signing, cancellation and solver paths. See [the order
 lifecycle](TENANT_ORDERS.md) for endpoints, signatures and uncertain outcomes.
-The published SDK 0.2 does not include order methods; use the documented HTTP API.
+The published SDK 0.3 does not include order methods; use the documented HTTP API.
 
 MCP: `/sse` and `/mcp/message` expose existing WalletTools over SSE, with the
 original shared demo context, not developer Bearer scopes or tenant isolation.

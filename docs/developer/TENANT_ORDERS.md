@@ -52,7 +52,7 @@ The authorizing wallet reviews and signs `PermitWitnessTransferFrom` on chain
 31337 with Permit2 as verifying contract. Its spender is the reported settlement;
 the witness binds type, output, minimum, oracle, trigger and direction. Input,
 amount, nonce and deadline are also signed. The server never creates this
-signature. The published `mandate-fund-sdk@0.2.0` remains unchanged; use HTTP for
+signature. The published `mandate-fund-sdk@0.3.0` has no order methods; use HTTP for
 orders until a later SDK release includes them.
 
 `DRAFT → AUTHORIZED → APPROVING → OPEN → EXECUTING → FILLED` is the successful

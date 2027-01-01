@@ -60,8 +60,11 @@ profile, including mobile import, cancellation and actual signed fork settlement
   cancellation and actual route-restricted settlement; mobile spacing refinement
   was visually inspected and its final DOM run passed.
 
-## Locally verified — supplied wallet-provider adapters (SDK 0.3 source)
+## Published — supplied wallet-provider adapters (SDK 0.3)
 
+- `mandate-fund-sdk@0.3.0` is published and independently verified from npm.
+  [Registry evidence](sdk-0.3-registry-verification.json) covers the fresh installed
+  adapter regressions, public types and actual HTTPS policy rejection.
 - EIP-1193 adapter binds an account and refuses non-fork/changed networks,
   changed accounts, foreign typed domains, altered schemas and expired intents.
 - Ownership proofs require the configured origin and exact purpose/lifetime.
