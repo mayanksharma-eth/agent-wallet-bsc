@@ -37,6 +37,8 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: git diff --exit-code -- ../src/main/resources/static/disposable-wallet.bundle.js ../src/main/resources/static/disposable-wallet.NOTICES.txt
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:order-ui-guards
   test:
     runs-on: ubuntu-latest
     steps:

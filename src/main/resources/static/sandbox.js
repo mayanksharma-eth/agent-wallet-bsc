@@ -14,10 +14,18 @@ let fundingEnabled = false, fundingUsed = false, fundingReady = false;
 let walletAddress, currentIntent, lastDecision;
 let executionKey;
 let walletProvider, disposableProvider;
+let inputsLocked = false, capabilities;
+let orderButtonSnapshot;
+const orderUI = MandateOrderUI.create({ api, context: () => ({session,policy,walletAddress,walletProvider}), lockFinancial: locked => {
+  if(locked)orderButtonSnapshot=['simulate','sign','execute'].map(id=>[id,$(id).disabled]);
+  lockInputs(locked);
+  if(locked)for(const [id] of orderButtonSnapshot)$(id).disabled=true;
+  else if(orderButtonSnapshot){for(const [id,disabled] of orderButtonSnapshot)$(id).disabled=disabled;orderButtonSnapshot=undefined;}
+} });
 async function api(path, body, idempotencyKey) {
   const response = await fetch('/v1' + path, { method: body === undefined ? 'GET' : 'POST',
-    headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(body !== undefined && (path.startsWith('/intents') || path === '/sandbox/funding') ? { 'Idempotency-Key': idempotencyKey || crypto.randomUUID() } : {}), ...(credential ? { Authorization: 'Bearer ' + credential } : {}) },
-    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(path === '/sandbox/funding' || path === '/intents' || path.endsWith('/simulate') || path.endsWith('/execute') ? 180000 : 15000), redirect: 'error', credentials: 'omit', cache: 'no-store' });
+    headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(body !== undefined && (path.startsWith('/intents') || path.startsWith('/orders') || path === '/sandbox/funding') ? { 'Idempotency-Key': idempotencyKey || crypto.randomUUID() } : {}), ...(credential ? { Authorization: 'Bearer ' + credential } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(path.startsWith('/orders') || path === '/sandbox/funding' || path === '/intents' || path.endsWith('/simulate') || path.endsWith('/execute') ? 180000 : 15000), redirect: 'error', credentials: 'omit', cache: 'no-store' });
   const value = await response.json();
   if (!response.ok) throw new Error(value.error?.message || 'The backend is unavailable. Create a fresh sandbox session.');
   return value;
@@ -29,12 +37,14 @@ function overCap(value) {
 function selectedIntent() { return { action: $('action').value, tokenIn: $('tokenIn').value, tokenOut: $('tokenOut').value, amount: $('amount').value, slippageBps: Number($('slippage').value) }; }
 function invalidate() { lastDecision = undefined; currentIntent = undefined; $('simulate').disabled = true; $('sign').disabled = true; $('execute').disabled = true; $('executionStatus').disabled = true; }
 function lockInputs(locked) {
+  inputsLocked=locked;
   for (const field of $('evaluation').querySelectorAll('input,select,button')) field.disabled = locked;
   $('connectWallet').disabled = locked;
   $('createDisposableWallet').disabled = locked;
   $('fundWallet').disabled = locked || !walletAddress || !fundingEnabled || fundingUsed;
   $('fundingStatus').disabled = locked || !walletAddress || !fundingEnabled;
   $('fundedExample').disabled = locked || !walletAddress || !fundingReady;
+  orderUI.setBusy(locked);
 }
 async function evaluate() {
   invalidate(); lockInputs(true);
@@ -65,11 +75,12 @@ async function initialize() {
     }
     if (session.expiresAt * 1000 <= Date.now()) { sessionStorage.removeItem('mandate-sandbox'); throw new Error('This session expired. Create a new one from the playground.'); }
     policy = await api('/policies/' + encodeURIComponent(session.policyId));
-    const capabilities = await api('/capabilities');
+    capabilities = await api('/capabilities');
     collectEvents = capabilities.analyticsEnabled === true;
     fundingEnabled = capabilities.supported.includes('session_wallet_funding');
     $('fundingMessage').textContent = fundingEnabled ? 'One funding admission per session and wallet on this fork. The ownership signature grants no trading authority.' : 'Disposable funding is disabled on this backend. Bring your own fork balances.';
     constraints = (await api('/policies/' + encodeURIComponent(policy.id) + '/constraints')).constraints;
+    orderUI.configure(capabilities);
     $('configuration').textContent = JSON.stringify({ configuration: policy.configuration, constraints }, null, 2);
     $('expires').textContent = 'Expires at ' + new Date(session.expiresAt * 1000).toLocaleTimeString();
     $('rpcUrl').textContent = location.origin + '/rpc';
@@ -110,11 +121,13 @@ function approveDisposableSignature(payload) {
 $('createDisposableWallet').addEventListener('click', async () => {
   $('createDisposableWallet').disabled = true;
   try {
-    if (!disposableProvider) disposableProvider = MandateSandboxWallet.createDisposableWallet({ origin: location.origin, approve: approveDisposableSignature });
+    if(inputsLocked)throw new Error('Wait for the current wallet operation to finish.');
+    if (!disposableProvider) disposableProvider = MandateSandboxWallet.createDisposableWallet({ origin: location.origin, approve: approveDisposableSignature, orderSettlement: capabilities.orders?.enabled ? capabilities.orders.settlement : undefined });
     await disposableProvider.request({ method: 'eth_chainId' });
     walletProvider = disposableProvider; walletAddress = disposableProvider.address; fundingReady = false;
     $('createDisposableWallet').textContent = 'Use disposable browser wallet';
     $('walletStatus').textContent = 'Disposable test wallet: ' + walletAddress + '. Its key is held in this page only and is lost on reload.';
+    orderUI.walletChanged();
     await evaluate();
     if (fundingEnabled) showFunding(await api('/sandbox/funding'));
   } catch (error) { $('walletStatus').textContent = error.message; }
@@ -122,6 +135,7 @@ $('createDisposableWallet').addEventListener('click', async () => {
 });
 $('connectWallet').addEventListener('click', async () => {
   try {
+    if(inputsLocked)throw new Error('Wait for the current wallet operation to finish.');
     walletProvider = window.ethereum;
     if (!walletProvider) throw new Error('An EIP-1193 wallet is required. You can still inspect policy decisions and use the SDK.');
     const chain = await walletProvider.request({ method: 'eth_chainId' });
@@ -134,6 +148,7 @@ $('connectWallet').addEventListener('click', async () => {
     if (fundingEnabled) showFunding(await api('/sandbox/funding'));
     $('fundWallet').disabled = !fundingEnabled || fundingUsed; $('fundingStatus').disabled = !fundingEnabled;
     $('walletStatus').textContent = 'External wallet: ' + walletAddress + '. Only this wallet can sign its intents.';
+    orderUI.walletChanged();
     $('simulate').disabled = !lastDecision?.allowed;
   } catch (error) { $('walletStatus').textContent = error.message; }
 });

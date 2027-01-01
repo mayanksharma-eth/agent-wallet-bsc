@@ -1,0 +1,13 @@
+{
+  "testedAt": "2027-01-01T14:57:36.492Z",
+  "baseUrl": "http://127.0.0.1:61300",
+  "fixture": "All v1 requests intercepted; no financial request reached a backend",
+  "checks": [
+    "lost activation response is never retried",
+    "same wallet and AUTHORIZED server state remain fenced after reload",
+    "disabled feature leaves existing policy controls usable",
+    "wrong network cannot enable order creation",
+    "connected wallet and long order records fit 320/390/768/1440px"
+  ],
+  "activationRequests": 1
+}

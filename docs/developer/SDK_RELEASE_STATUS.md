@@ -25,8 +25,10 @@ and bind ownership proofs to the expected origin, purpose and lifetime.
 Privy compatibility means a wallet supplied by an existing authenticated Privy
 integration; no hosted account provisioning or hosted Privy integration test is
 claimed. Earlier [real-fork supplied-provider settlement evidence](provider-adapter-local-verification.json)
-uses the same adapter implementation shipped here. Safe/ERC-1271, CoW and mainnet
-execution remain unavailable. Tenant orders use HTTP; SDK 0.3 adds no order methods.
+uses the same adapter implementation shipped here. SDK 0.3 itself has no Safe/ERC-1271
+or order lifecycle methods. The backend now exposes enabled Safe and tenant order
+HTTP/MCP interfaces; the session order UI and typed HTTP companion are documented
+in TENANT_ORDERS.md. CoW fork execution and mainnet remain unavailable.
 
 [Registry verification](sdk-0.3-registry-verification.json) records the archive
 integrity, source and publication/verification times. [Release procedure](../../sdk/RELEASING.md)
@@ -36,3 +38,13 @@ Portal documentation is deployed at landing commit
 `7adc9d54b60152f699857b5ee8f26e223507ca0f`. Vercel deployment, lint, production
 build and 21 landing tests passed. Public homepage, SDK/provider availability
 and API-reference version content were independently checked.
+
+## Final order UI and documentation rollout
+
+The repository now includes `sdk/examples/orders-http.ts`, compiled alongside SDK
+examples. This companion is not an exported SDK API and does not change the
+immutable npm 0.3 archive. Its explicit read-only entry point inspects capabilities
+and optionally lists owned orders; financial methods require supplied persisted
+keys, separate wallet review and explicit activation consent. New backend-only
+scopes such as executions:reconcile can be selected in the developer account UI
+or provisioned through HTTP; older SDK scope enums are unchanged.

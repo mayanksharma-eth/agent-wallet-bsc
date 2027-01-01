@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test test/*.test.mjs",
-    "test:ui": "node test/browser-ui.mjs"
+    "test:ui": "node test/browser-ui.mjs",
+    "test:order-ui-guards": "node test/order-ui-guards.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

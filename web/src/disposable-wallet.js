@@ -4,9 +4,51 @@ const intentFields = [
   ['tokenIn', 'address'], ['tokenOut', 'address'], ['amountIn', 'uint256'], ['minAmountOut', 'uint256'],
   ['nonce', 'uint256'], ['deadline', 'uint256'], ['allowPartialFill', 'bool'],
 ];
+const permit2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+const orderTypes = {
+  TokenPermissions: [['token','address'],['amount','uint256']],
+  Order: [['orderType','uint8'],['tokenOut','address'],['minAmountOut','uint256'],['oracle','address'],['triggerPrice','uint256'],['direction','uint8']],
+  PermitWitnessTransferFrom: [['permitted','TokenPermissions'],['spender','address'],['nonce','uint256'],['deadline','uint256'],['witness','Order']],
+};
+const cancelTypes = { CancelOrder: [['wallet','address'],['orderId','uint256'],['orderNonce','uint256'],['requestNonce','bytes32'],['deadline','uint256']] };
+const addressValue = value => typeof value === 'string' && /^0x[0-9a-fA-F]{40}$/.test(value) && !/^0x0{40}$/.test(value);
+function uint(value, positive = false) {
+  if (!(typeof value === 'string' && /^(0|[1-9][0-9]{0,77})$/.test(value)) && !(typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)) return false;
+  const n = BigInt(value); return n < 2n ** 256n && (positive ? n > 0n : n >= 0n);
+}
+function exactFields(value, names) { return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value,name)); }
+/** Exact fork-only order schemas, bound to the configured settlement and named wallet. No generic Permit2 signatures. */
+export function assertOrderTypedData(data, { wallet, settlement }) {
+  const fail = () => { throw new Error('Only an unexpired exact Mandate fork order or cancellation for this settlement may be signed.'); };
+  if (!addressValue(wallet) || !addressValue(settlement) || !data || !data.domain || Number(data.domain.chainId) !== 31337) fail();
+  const cancellation = data.primaryType === 'CancelOrder';
+  const expected = cancellation ? cancelTypes : orderTypes;
+  const domain = data.domain, message = data.message;
+  if (!exactFields(domain,cancellation ? ['name','version','chainId','verifyingContract'] : ['name','chainId','verifyingContract'])
+      || domain.name !== (cancellation ? 'MandateOrderCancellation' : 'Permit2') || cancellation && domain.version !== '1'
+      || typeof domain.verifyingContract !== 'string' || domain.verifyingContract.toLowerCase() !== (cancellation ? settlement.toLowerCase() : permit2)
+      || !cancellation && data.primaryType !== 'PermitWitnessTransferFrom') fail();
+  const types = { ...data.types }; delete types.EIP712Domain;
+  if (!exactFields(types,Object.keys(expected)) || Object.entries(expected).some(([name,fields]) => JSON.stringify(types[name]?.map(f=>[f.name,f.type])) !== JSON.stringify(fields))) fail();
+  if (!message || !uint(message.deadline,true) || BigInt(message.deadline) <= BigInt(Math.floor(Date.now()/1000))) fail();
+  if (cancellation) {
+    if (!exactFields(message,['wallet','orderId','orderNonce','requestNonce','deadline']) || typeof message.wallet !== 'string' || message.wallet.toLowerCase() !== wallet.toLowerCase()
+        || !uint(message.orderId,true) || !uint(message.orderNonce) || typeof message.requestNonce !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(message.requestNonce)
+        || BigInt(message.deadline) > BigInt(Math.floor(Date.now()/1000)+600)) fail();
+  } else {
+    const p=message.permitted,w=message.witness;
+    if (!exactFields(message,['permitted','spender','nonce','deadline','witness']) || typeof message.spender !== 'string' || message.spender.toLowerCase() !== settlement.toLowerCase()
+        || !uint(message.nonce) || BigInt(message.deadline) > BigInt(Math.floor(Date.now()/1000)+2592000)
+        || !exactFields(p,['token','amount']) || !addressValue(p.token) || !uint(p.amount,true)
+        || !exactFields(w,['orderType','tokenOut','minAmountOut','oracle','triggerPrice','direction']) || !addressValue(w.tokenOut) || !addressValue(w.oracle)
+        || p.token.toLowerCase() === w.tokenOut.toLowerCase() || !uint(w.minAmountOut,true) || !uint(w.triggerPrice,true)
+        || ![0,1].includes(w.orderType) || ![0,1].includes(w.direction)) fail();
+  }
+  return types;
+}
 
 /** A new, disposable test key held only in this closure. No import/export or transaction-send methods. */
-export function createDisposableWallet({ origin, fetch: transport = globalThis.fetch, approve }) {
+export function createDisposableWallet({ origin, fetch: transport = globalThis.fetch, approve, orderSettlement }) {
   const site = new URL(origin);
   if ((site.protocol !== 'https:' && !(site.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(site.hostname)))
       || site.username || site.password || site.pathname !== '/' || site.search || site.hash)
@@ -52,6 +94,13 @@ export function createDisposableWallet({ origin, fetch: transport = globalThis.f
       if (method === 'eth_signTypedData_v4') {
         if (!owns(params[0]) || typeof params[1] !== 'string' || params[1].length > 16384) throw new Error('Invalid intent signature request.');
         const data = JSON.parse(params[1]), domain = data.domain;
+        if (data.primaryType === 'PermitWitnessTransferFrom' || data.primaryType === 'CancelOrder') {
+          const types = assertOrderTypedData(data,{wallet:address,settlement:orderSettlement});
+          await assertFork(); await approval({ method, typedData: data });
+          // The owner can leave the review open; re-check the signed deadline after approval.
+          assertOrderTypedData(data,{wallet:address,settlement:orderSettlement});
+          return wallet.signTypedData(domain,types,data.message);
+        }
         if (!domain || domain.name !== 'AgentWallet' || domain.version !== '1' || Number(domain.chainId) !== 31337
             || Object.keys(domain).some(k => !['name', 'version', 'chainId'].includes(k)) || data.primaryType !== 'SwapIntent'
             || JSON.stringify(data.types?.SwapIntent?.map(f => [f.name, f.type])) !== JSON.stringify(intentFields)

@@ -100,9 +100,52 @@ See [the developer guide](https://github.com/mayanksharma-eth/agent-wallet-bsc/b
 22.18+ with native TypeScript support after building; no transaction is submitted.
 `ExternalWallet` demonstrates EIP-1193 integration with an already-connected
 wallet. Version 0.3 adds adapters for supplied EIP-1193 and authenticated
-Privy-compatible providers. Safe/ERC-1271, hosted Privy provisioning, CoW and
-production execution remain unavailable. Tenant orders use the separate HTTP
-API; this SDK release has no order methods.
+Privy-compatible providers. Safe/ERC-1271 and tenant order lifecycles are available
+through the backend HTTP/MCP interfaces when enabled; SDK 0.3 has no methods for
+them. Hosted Privy provisioning, a verified private-fork CoW solver and production
+execution remain unavailable.
+
+## Tenant orders with SDK 0.3
+
+The published package stays immutable. The [typed HTTP companion](examples/orders-http.ts)
+is a repository example, not an exported `Mandate.orders` API. Use the SDK for
+policy access and its existing swap/wrap methods, and the companion for tenant
+LIMIT/STOP_LOSS operations. Its requests have explicit persisted idempotency keys,
+no retries, no automatic signing and no implicit activation. Wallet adapters in
+SDK 0.3 intentionally sign SwapIntent only; collect order signatures with a
+separately reviewed, connected wallet provider using the exact Permit2 payload.
+
+The [sandbox order UI](https://demo.mandate.fund/sandbox.html) shares your imported
+session's locked policy and wallet. It separates draft, signature and activation,
+requires separate owner-signed active cancellation, displays the budget/receipt,
+and fences attempted financial operations across reloads. Open it using a policy
+playground handoff; a bare URL does not create a session.
+
+```ts
+import { orderHttp } from "./examples/orders-http.ts"; // repository example
+
+const orders = orderHttp({ baseUrl: "https://demo.mandate.fund", apiKey });
+const draft = await orders.create({
+  policyId, wallet, expiresInSeconds: 1800, allowImmediateTrigger: false,
+  order: { orderType: "LIMIT", tokenIn: "WBNB", tokenOut: "USDT",
+    amount: "0.001", priceToken: "WBNB", direction: "rises",
+    triggerChangePercent: "5", slippageBps: 100 }
+}, journal.createKey);
+const review = await orders.prepareAuthorization(draft.id, journal.prepareKey);
+// Stop here for wallet review. Verify chain, wallet, Permit2, settlement,
+// exact input/output floor, nonce, oracle, trigger and deadline before signing.
+// Submit the user's signature, then obtain separate activation consent:
+// await orders.submitAuthorization(draft.id, signature, journal.authorizeKey);
+// await orders.activate(draft.id, journal.activateKey);
+```
+
+Run read-only inspection on Node 22.18+ after building the SDK:
+`MANDATE_ORDERS_EXAMPLE_READ=1 node examples/orders-http.ts`.
+Add `MANDATE_API_KEY` to list that credential's own orders. This entry point never
+creates, signs, activates, cancels or funds an order. See the
+[HTTP lifecycle guide](../docs/developer/TENANT_ORDERS.md) for scopes, stop-loss
+directions, cancellation and uncertain settlement handling. A timeout is not
+permission to use another key; retrieve status and reconcile receipts first.
 
 Tests: `npm test`. The optional real backend test is enabled by
 `MANDATE_TEST_BASE_URL=http://localhost:8080 MANDATE_TEST_API_KEY=... npm test`.

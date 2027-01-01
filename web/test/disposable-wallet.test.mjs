@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { verifyMessage, verifyTypedData, hexlify, toUtf8Bytes } from 'ethers';
-import { createDisposableWallet } from '../src/disposable-wallet.js';
+import { createDisposableWallet, assertOrderTypedData } from '../src/disposable-wallet.js';
 const origin = 'https://demo.mandate.fund';
 const transport = chain => async (url, init) => {
   assert.equal(url, origin + '/rpc'); assert.equal(init.credentials, 'omit');
@@ -53,4 +53,35 @@ test('approved typed intents verify and altered domains/types/deadlines are refu
     const invalid = structuredClone(data); change(invalid);
     await assert.rejects(wallet.request({ method: 'eth_signTypedData_v4', params: [wallet.address, JSON.stringify(invalid)] }), /Only an unexpired/);
   }
+});
+const settlement='0x'+'c'.repeat(40),permit2='0x000000000022D473030F116dDEE9F6B43aC78BA3';
+function orderData() {
+  const fields=entries=>entries.map(([name,type])=>({name,type}));
+  return {primaryType:'PermitWitnessTransferFrom',domain:{name:'Permit2',chainId:31337,verifyingContract:permit2},types:{
+    TokenPermissions:fields([['token','address'],['amount','uint256']]),Order:fields([['orderType','uint8'],['tokenOut','address'],['minAmountOut','uint256'],['oracle','address'],['triggerPrice','uint256'],['direction','uint8']]),
+    PermitWitnessTransferFrom:fields([['permitted','TokenPermissions'],['spender','address'],['nonce','uint256'],['deadline','uint256'],['witness','Order']]),
+  },message:{permitted:{token:'0x'+'a'.repeat(40),amount:'1000'},spender:settlement,nonce:'123',deadline:Math.floor(Date.now()/1000)+300,witness:{orderType:0,tokenOut:'0x'+'b'.repeat(40),minAmountOut:'1',oracle:'0x'+'d'.repeat(40),triggerPrice:'500',direction:0}}};
+}
+test('exact fork Permit2 witness orders require configured settlement and explicit approval', async()=>{
+  let approvals=0;const wallet=createDisposableWallet({origin,fetch:transport('0x7a69'),orderSettlement:settlement,approve:async payload=>{approvals++;assert.equal(payload.typedData.primaryType,'PermitWitnessTransferFrom');return true;}}),data=orderData();
+  const signature=await wallet.request({method:'eth_signTypedData_v4',params:[wallet.address,JSON.stringify(data)]});assert.equal(verifyTypedData(data.domain,data.types,data.message,signature),wallet.address);assert.equal(approvals,1);
+  const limited=provider();await assert.rejects(limited.request({method:'eth_signTypedData_v4',params:[limited.address,JSON.stringify(data)]}),/exact Mandate fork order/);
+});
+test('arbitrary Permit2 permits, altered witness schemas, wrong chains and oversized terms are refused before approval', async()=>{
+  let approvals=0;const wallet=createDisposableWallet({origin,fetch:transport('0x7a69'),orderSettlement:settlement,approve:async()=>{approvals++;return true;}});
+  for(const change of [d=>{d.domain.chainId=56;},d=>{d.domain.verifyingContract=settlement;},d=>{d.message.spender='0x'+'e'.repeat(40);},d=>{d.primaryType='PermitTransferFrom';},d=>{d.types.Order[0].type='uint256';},d=>{d.types.Unrelated=[];},d=>{d.message.deadline=1;},d=>{d.message.permitted.amount=(2n**256n).toString();},d=>{d.message.witness.direction=2;},d=>{d.message.witness.receiver=wallet.address;}]){
+    const data=orderData();change(data);await assert.rejects(wallet.request({method:'eth_signTypedData_v4',params:[wallet.address,JSON.stringify(data)]}));
+  }
+  assert.equal(approvals,0);
+});
+function cancelData(wallet){return {primaryType:'CancelOrder',domain:{name:'MandateOrderCancellation',version:'1',chainId:31337,verifyingContract:settlement},types:{CancelOrder:[['wallet','address'],['orderId','uint256'],['orderNonce','uint256'],['requestNonce','bytes32'],['deadline','uint256']].map(([name,type])=>({name,type}))},message:{wallet,orderId:'7',orderNonce:'123',requestNonce:'0x'+'f'.repeat(64),deadline:Math.floor(Date.now()/1000)+300}};}
+test('order cancellation is bound to this wallet and configured settlement',async()=>{
+  const wallet=createDisposableWallet({origin,fetch:transport('0x7a69'),orderSettlement:settlement,approve:async()=>true}),data=cancelData(wallet.address);
+  const signature=await wallet.request({method:'eth_signTypedData_v4',params:[wallet.address,JSON.stringify(data)]});assert.equal(verifyTypedData(data.domain,data.types,data.message,signature),wallet.address);
+  for(const change of [d=>{d.message.wallet='0x'+'e'.repeat(40);},d=>{d.domain.verifyingContract=permit2;},d=>{d.message.deadline=Math.floor(Date.now()/1000)+86400;},d=>{d.message.requestNonce='0x00';}]){const invalid=structuredClone(data);change(invalid);assert.throws(()=>assertOrderTypedData(invalid,{wallet:wallet.address,settlement}));}
+});
+test('declining an order and letting its deadline expire during review never produce a signature',async()=>{
+  const declined=createDisposableWallet({origin,fetch:transport('0x7a69'),orderSettlement:settlement,approve:async()=>false});await assert.rejects(declined.request({method:'eth_signTypedData_v4',params:[declined.address,JSON.stringify(orderData())]}),/declined/);
+  const originalNow=Date.now;let now=originalNow();
+  try{Date.now=()=>now;const wallet=createDisposableWallet({origin,fetch:transport('0x7a69'),orderSettlement:settlement,approve:async()=>{now+=3600000;return true;}});await assert.rejects(wallet.request({method:'eth_signTypedData_v4',params:[wallet.address,JSON.stringify(orderData())]}),/unexpired/);}finally{Date.now=originalNow;}
 });
