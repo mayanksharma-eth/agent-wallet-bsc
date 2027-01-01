@@ -1,38 +1,26 @@
-# Initial npm release status — 2026-12-30
+# SDK release — mandate-fund-sdk 0.1.0
 
-The owner explicitly authorized publishing the SDK. `mandate-fund-sdk@0.1.0` is
-prepared for public release, but **is not published on npm yet**.
+Published on npm on 2026-12-30 and independently verified from the registry on
+2027-01-01. Install with:
 
-## Completed
+```sh
+npm install mandate-fund-sdk
+```
 
-- Removed the package's private flag; configured explicit public npm publication.
-- Added MIT licensing, repository/homepage/issues metadata, ESM and TypeScript
-  entry points, and a build hook so every packed archive contains compiled output.
-- Restricted the published files to README, LICENSE, package metadata, compiled
-  JavaScript and declarations. No runtime dependencies or install lifecycle hooks.
-- Added a no-application-key guest quickstart using the actual deployed API.
-- Verified source and example types, 11 offline SDK tests, and an isolated consumer
-  installing the exact tarball. The two existing financial/backend integration
-  tests remain explicitly opted in; they were not silently counted as offline passes.
-- The installed tarball completed a real HTTPS guest-session policy rejection
-  against `demo.mandate.fund`, with no wallet, funding, signature or transaction.
-- `npm publish --dry-run --access public` passed. This does not publish a package
-  and does not establish registry authorization.
-- Added distribution checks to CI on Node 20, 22 and 24.
+- [npm package](https://www.npmjs.com/package/mandate-fund-sdk)
+- Source commit: `f20eecb915653b846799f51c55f08ef91cc5bdcf`.
+- The registry integrity matches the exact tested release tarball.
+- A fresh consumer installed the registry version, created a guest policy session
+  against the deployed HTTPS API, and obtained a real over-limit rejection.
+- MIT license, ESM and TypeScript declarations, no runtime dependencies.
+- Distribution contents, consumer import/types and the SDK tests passed on Node
+  20, 22 and 24 in CI. Signed fork wrap/swap integration passed before release.
 
-## Registry authorization
+[Registry verification](sdk-registry-verification.json) records the integrity and
+publication/verification timestamps. [Release procedure](../../sdk/RELEASING.md)
+describes future releases; never replace an already-published version.
 
-npm authentication completed successfully. The public install name selected for
-the release is `mandate-fund-sdk`. It contains no maintainer name. Registry
-publication and an independent registry-consumer verification are the remaining
-release steps; a login alone does not establish successful publication.
-
-## Other follow-ups
-
-The deployed fork demo, public onboarding, policy isolation, signed wrap/swap,
-receipt evidence, replay protection, wallet/quote APIs and a read-only AI chat
-turn have already passed live checks. Backup and rollback artifacts are saved.
-
-Automatic wallet funding, credential self-service, tenant order execution,
-USD/daily limits and new wallet/protocol adapters are separate implementation
-work. They are not enabled or advertised by this SDK packaging release.
+This release supports the implemented fork sandbox API, chain 31337. Wallet
+funding, credential self-service, tenant orders and additional policy controls are
+tracked separately in the remaining implementation roadmap. The published SDK
+never bypasses wallet signatures, tenant ownership or execution policy checks.

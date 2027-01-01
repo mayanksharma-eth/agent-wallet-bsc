@@ -1,6 +1,6 @@
 # Mandate developer infrastructure
 
-This release adds fork-only API adapters, an unpublished TypeScript SDK and
+This release adds fork-only API adapters, the published `mandate-fund-sdk` TypeScript SDK and
 isolated policy onboarding to the existing Java backend. The public fork sandbox
 and connected landing were deployed and verified on 2026-12-30; see
 [LIVE_DEPLOYMENT.md](LIVE_DEPLOYMENT.md). The canonical API is [OpenAPI](../../src/main/resources/static/developer-openapi.json),
@@ -23,10 +23,10 @@ regenerate it. The capability audit and dependency plan are in [IMPLEMENTATION.m
    header. Keep configuration server-side. No API-key self-service endpoint or
    credential rotation is performed by this change. Missing configuration fails
    closed: no external developer account can authenticate.
-3. Build the SDK: `cd sdk && npm ci && npm test`. Install its local directory in
-   your application. The initial npm release is prepared and authorized, but
-   registry authentication and scope permission are still required. See
-   [SDK release procedure](../../sdk/RELEASING.md).
+3. Install the SDK: `npm install mandate-fund-sdk`. Version 0.1.0 is published
+   on [npm](https://www.npmjs.com/package/mandate-fund-sdk); its registry integrity
+   and a clean consumer installation were verified against the deployed API.
+   For source development, use `cd sdk && npm ci && npm test`.
 4. Run the SDK example in [sdk/README.md](../../sdk/README.md). It creates a policy
    and rejects a 2 WBNB request against a 1 WBNB cap. No wallet is needed.
 5. For execution, bring an already-connected external wallet and use

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — release candidate
+## 0.1.0 — 2026-12-30
 
 - Typed ESM client for the deployed Mandate v1 fork-sandbox API.
 - Public guest sessions, scoped policy evaluation, policy CRUD for provisioned
@@ -13,4 +13,4 @@
   ESM exports and TypeScript declarations, and can test a public guest decision.
 
 Sandbox chain 31337 only. API credentials do not authorize wallet spending.
-No npm publication is claimed until the registry confirms the release.
+Published as `mandate-fund-sdk@0.1.0`; registry installation and the deployed guest quickstart were verified.

@@ -78,10 +78,10 @@ The package includes strict types, decimal/integer strings, runtime validation,
 structured errors, caller-supplied idempotency keys, timeouts and optional bounded
 GET retries. It never automatically retries mutations. WalletAdapter,
 PolicyEngine and ExecutionAdapter interfaces plus EIP-1193 and standalone
-TypeScript examples wrap implemented capabilities. The package is prepared for
-public npm release, including an MIT license and tested installable tarball.
-Publication is authorized but remains blocked on npm login and verified scope
-permission; no npm availability is claimed. See [the release procedure](../../sdk/RELEASING.md).
+TypeScript examples wrap implemented capabilities. `mandate-fund-sdk@0.1.0` is
+published on npm under the MIT license, with a tested installable tarball. A fresh
+registry installation completed a real guest-session policy rejection against
+the deployed API. See [the release procedure](../../sdk/RELEASING.md).
 
 ## Security assumptions and protections
 
@@ -163,7 +163,7 @@ Landing: server-only `MANDATE_API_BASE_URL` and `MANDATE_SANDBOX_ORIGIN` default
 to `https://demo.mandate.fund`; override both for local development. No developer credential
 belongs in this proxy. Rebuild the local SDK before installing its directory.
 Both repositories have example configuration. Public sandbox deployment was
-completed with existing credentials preserved. Package publication was not performed.
+completed with existing credentials preserved. The initial SDK package is published as `mandate-fund-sdk@0.1.0`.
 
 Optional analytics: enable `MANDATE_ANALYTICS_ENABLED` on the backend and
 `NEXT_PUBLIC_MANDATE_ANALYTICS_ENABLED` on the landing. These aggregate fixed

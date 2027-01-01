@@ -1,0 +1,10 @@
+{
+  "verifiedAt": "2027-01-01T06:04:10.568Z",
+  "package": "mandate-fund-sdk",
+  "version": "0.1.0",
+  "integrity": "sha512-qrDWe0aZsEGF8QBW+AEBno9GD1yuo35XouWbgwmDERj4tagQ+Fcp10Z/sNcXyVaLNjMiojHoJYygTX6hb53MHQ==",
+  "publishedAt": "2026-12-30T07:33:45.024Z",
+  "sourceCommit": "f20eecb915653b846799f51c55f08ef91cc5bdcf",
+  "registryUrl": "https://www.npmjs.com/package/mandate-fund-sdk",
+  "consumerCheck": "passed"
+}

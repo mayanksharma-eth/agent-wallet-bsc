@@ -78,7 +78,8 @@ sessions have no automatically funded wallet. Execution requires a chain-31337
 external address with test balances and its explicit signature. The original
 shared trading demo remains available separately.
 
-The SDK source is available to build locally; no npm package was published.
+The SDK is published as `mandate-fund-sdk@0.1.0`; registry installation and the
+public guest quickstart were verified. Source remains available to build locally.
 Persistent developer credentials still require operator provisioning; the public
 playground uses short-lived, policy-locked guest credentials. Aggregate analytics
 remain disabled. Tenant orders, USD/daily limits, Safe, Privy and CoW adapters are
