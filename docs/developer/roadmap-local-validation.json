@@ -37,7 +37,7 @@
       "sha256": "5b704c8d2400e3745ca391215e5ad691e315013597b810b8ee16db0432be7aeb"
     }
   ],
-  "publicDeployment": "pending",
+  "publicDeployment": "Verified separately; see roadmap-deployment-verification.json",
   "limitations": [
     "No mainnet execution or independent audit",
     "CoW adapter disabled: no verified private-fork orderbook/solver",

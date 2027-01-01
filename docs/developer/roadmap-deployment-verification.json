@@ -1,0 +1,40 @@
+{
+  "release": "mandate-roadmap-20270101T143300Z",
+  "commit": "bf10cbd930b9e4e2b98c45d6727e358c8a981cfe",
+  "archive": "/tmp/mandate-roadmap-20270101T143300Z.tar.gz",
+  "sha256": "3c1cc3c17febed7903ef2c37679acb51830375323eecca9e9faccbea91dfcf29",
+  "worktree": "/tmp/mandate-backend-production-20261230T071913Z",
+  "image": "sha256:0780ed988ab56e7b273f1f32cc360ba6236d00ab27054afdb3b8cd5973f3e2d7",
+  "previousImage": "sha256:aac93af81ff71d222694d41af7805ebdeb9560423bd2947cb7c0c0840a833d1c",
+  "backup": "/home/ubuntu/mandate-backups/mandate-roadmap-20270101T143300Z",
+  "ordersEnabled": true,
+  "safeEnabled": true,
+  "tenantMcpEnabled": true,
+  "reconciliationEnabled": true,
+  "retentionEnabled": true,
+  "operationsEnabled": true,
+  "environmentPreserved": true,
+  "privateServicesPreserved": true,
+  "verifiedAt": "2027-01-01T14:41:09Z",
+  "ci": {
+    "url": "https://github.com/mayanksharma-eth/agent-wallet-bsc/actions/runs/53152407929",
+    "conclusion": "success",
+    "jobs": 6
+  },
+  "landing": {
+    "commit": "1e1c157",
+    "vercelStatus": "success",
+    "url": "https://www.mandate.fund/docs/api"
+  },
+  "publicChecks": [
+    "real threshold-2 ERC-1271 Safe funding and management login",
+    "actual Safe.execTransaction native wrap and ERC-20 swap",
+    "owner-signed permanent operation revocation",
+    "canonical receipt evidence, exact input/minimum and zero allowance",
+    "concurrent admission and signature privacy",
+    "official MCP client protocol negotiation and scope/tenant isolation",
+    "REST/MCP shared idempotency and unsigned execution refusal",
+    "Origin denial, legacy MCP restriction and guest quota",
+    "operator authentication, job health, metrics and retention settings"
+  ]
+}

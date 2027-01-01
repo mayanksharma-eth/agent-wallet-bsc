@@ -1,0 +1,493 @@
+{
+  "testedAt": "2027-01-01T14:37:21.931Z",
+  "baseUrl": "https://demo.mandate.fund",
+  "secondaryUrl": "https://demo.mandate.fund",
+  "safe": "0xF35394390304749aE8A88C9ce7E6B2fa8E4f580F",
+  "safeVersion": "1.4.1",
+  "owners": [
+    "0x3EAA94698D1Bea30BD9F807e7D103E1F3fE937DA",
+    "0x5a4f0480901baDF80191D8b1dCE8c67194D0CCD1"
+  ],
+  "threshold": 2,
+  "explicitSoftwareTestApprovals": 12,
+  "ethereumAccountNonceUnchanged": true,
+  "safeInternalNonce": "3",
+  "checks": [
+    "real pinned Safe proxy/singleton and compatibility handler",
+    "real threshold-2 ERC-1271 ownership and funding",
+    "one owner signature refused",
+    "actual Safe.execTransaction full native wrap and token swap",
+    "concurrent requests to the public application admit exactly one execution",
+    "legacy intent execution path refused for Safe records",
+    "atomic checkpoint exact input/minimum output and zero allowance",
+    "owner-authorized permanent operation revocation",
+    "idempotent cancellation replay sends nothing",
+    "Safe EVM account nonce unchanged; no contract impersonation",
+    "Safe management sign-in, scoped key isolation, revocation and logout",
+    "conservative shared token/USD ledger"
+  ],
+  "records": [
+    {
+      "id": "102203793943361557292577430917147125465800880412026044857599018423750649475797",
+      "policyId": "796cec9d-ae2f-4610-8852-7105b420a3a5",
+      "policyVersion": 1,
+      "status": "FILLED",
+      "wallet": "0xF35394390304749aE8A88C9ce7E6B2fa8E4f580F",
+      "chainId": 31337,
+      "walletAuthorization": "safe_owner_signatures",
+      "safe": {
+        "address": "0xf35394390304749ae8a88c9ce7e6b2fa8e4f580f",
+        "singleton": "0x52f702e50e681186f2fd3aff5cb943b99e0f0095",
+        "version": "1.4.1",
+        "owners": [
+          "0x3eaa94698d1bea30bd9f807e7d103e1f3fe937da",
+          "0x5a4f0480901badf80191d8b1dce8c67194d0ccd1"
+        ],
+        "threshold": 2,
+        "nonce": "0"
+      },
+      "safeTxHash": "0x5d029c62d6ec427c7f46ec0fd67202750afa5af33542621503c894bade1234c5",
+      "transaction": {
+        "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
+        "value": "0",
+        "data": "0x8d80ff0a0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000024b00933f19fc75075ca810746569b0cea05b2ad9ae7a00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000104919e0ac0e1f54c232edd5b55fee5889d3f4accea96f2e71da3627a46fc3228f6e58072d50000000000000000000000000000000000000000000000000000000000000000000000000000000000000000bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c00000000000000000000000000000000000000000000000000038d7ea4c6800000000000000000000000000000000000000000000000000000038d7ea4c68000000000000000000000000000000000000000000000000000000000006b37baff00000000000000000000000000000000000000000000000000000000000000e0000000000000000000000000000000000000000000000000000000000000000000bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c00000000000000000000000000000000000000000000000000038d7ea4c680000000000000000000000000000000000000000000000000000000000000000004d0e30db000933f19fc75075ca810746569b0cea05b2ad9ae7a000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000447da5639c00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "operation": 1,
+        "safeTxGas": "0",
+        "baseGas": "0",
+        "gasPrice": "0",
+        "gasToken": "0x0000000000000000000000000000000000000000",
+        "refundReceiver": "0x0000000000000000000000000000000000000000",
+        "nonce": "0"
+      },
+      "calls": [
+        {
+          "to": "0x933F19FC75075cA810746569b0cEa05B2Ad9Ae7a",
+          "value": "0",
+          "data": "0x919e0ac0e1f54c232edd5b55fee5889d3f4accea96f2e71da3627a46fc3228f6e58072d50000000000000000000000000000000000000000000000000000000000000000000000000000000000000000bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c00000000000000000000000000000000000000000000000000038d7ea4c6800000000000000000000000000000000000000000000000000000038d7ea4c68000000000000000000000000000000000000000000000000000000000006b37baff00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000000",
+          "purpose": "Start exact-input/output and deadline checkpoint"
+        },
+        {
+          "to": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+          "value": "1000000000000000",
+          "data": "0xd0e30db0",
+          "purpose": "Wrap native BNB into WBNB"
+        },
+        {
+          "to": "0x933F19FC75075cA810746569b0cEa05B2Ad9Ae7a",
+          "value": "0",
+          "data": "0x7da5639c00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000",
+          "purpose": "Assert exact input, minimum output and zero remaining allowances"
+        }
+      ],
+      "providers": [
+        "WBNB.deposit"
+      ],
+      "draft": {
+        "id": "102203793943361557292577430917147125465800880412026044857599018423750649475797",
+        "tokenIn": "BNB",
+        "tokenOut": "WBNB",
+        "amountIn": "0.001",
+        "minOut": "0.001 WBNB",
+        "quotedOut": "0.001 WBNB",
+        "route": "WBNB.deposit",
+        "slippage": "0%",
+        "partial": false,
+        "deadline": 1798814463,
+        "domain": "AgentWallet \u00b7 v1 \u00b7 chainId 31337",
+        "intent": {
+          "tokenIn": "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE",
+          "tokenOut": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+          "amountIn": "1000000000000000",
+          "minAmountOut": "1000000000000000",
+          "nonce": "102203793943361557292577430917147125465800880412026044857599018423750649475797",
+          "deadline": 1798814463,
+          "allowPartialFill": false
+        },
+        "wallet": "0xF35394390304749aE8A88C9ce7E6B2fa8E4f580F"
+      },
+      "cancellationStarted": false,
+      "spendingAdmission": {
+        "utcDay": "2027-01-01",
+        "token": "BNB",
+        "amountRaw": "1000000000000000",
+        "state": "COMMITTED",
+        "usdMicro": "459960",
+        "valuation": {
+          "token": "BNB",
+          "amountRaw": "1000000000000000",
+          "usdMicro": "459960",
+          "price": {
+            "feed": "0x0567F2323251f0Aab15c8dFb1967E4e8A7D42aeE",
+            "description": "BNB / USD",
+            "answer": "45996000000",
+            "decimals": 8,
+            "roundId": "55340232221132375613",
+            "updatedAt": 1798814132,
+            "observedAt": 1798814163,
+            "blockNumber": "142768522",
+            "blockHash": "0x44eec975aa877583bf633952436b072bcc22719ead752634e99871f44a96ca56",
+            "blockTimestamp": 1798814164,
+            "maxAgeSeconds": 60
+          },
+          "sourceChainId": 56
+        }
+      },
+      "execution": {
+        "settlementStatus": "FILLED",
+        "message": "The real Safe and atomic checkpoint confirmed the exact owner-authorized full fill.",
+        "recordType": "application",
+        "chainEvidence": {
+          "source": "rpc",
+          "chainId": 31337,
+          "observedAt": "2027-01-01T14:36:09.000417389Z",
+          "coverage": "observed_transactions",
+          "completeness": "complete",
+          "gasUsed": "253047",
+          "transactions": [
+            {
+              "transactionHash": "0x931329203fc380209be90527e49550d6e07f74a158cc442b84b7e45a3b3c78f9",
+              "from": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "to": "0xf35394390304749ae8a88c9ce7e6b2fa8e4f580f",
+              "operation": "execution",
+              "status": "success",
+              "blockHash": "0xc167d19d9dea5ba3959433e2761e2fee8571d364ccbd6b3ed3795e3b4f92e310",
+              "blockNumber": "142767823",
+              "gasUsed": "253047"
+            }
+          ]
+        },
+        "chainId": 31337,
+        "safeTxHash": "0x5d029c62d6ec427c7f46ec0fd67202750afa5af33542621503c894bade1234c5",
+        "trade": {
+          "id": 41,
+          "createdAt": "2027-01-01T14:36:09.002963494Z",
+          "status": "FILLED",
+          "tokenIn": "BNB",
+          "tokenOut": "WBNB",
+          "amountIn": "0.001",
+          "route": "Safe atomic MultiSendCallOnly",
+          "quotedOut": "1000000000000000",
+          "minAmountOut": "0.001",
+          "realizedOut": "0.001",
+          "nonce": "102203793943361557292577430917147125465800880412026044857599018423750649475797",
+          "txHash": "0x931329203fc380209be90527e49550d6e07f74a158cc442b84b7e45a3b3c78f9",
+          "reasons": "",
+          "wallet": "0xF35394390304749aE8A88C9ce7E6B2fa8E4f580F"
+        }
+      },
+      "reconciliation": {
+        "outcome": "NOT_CHECKED"
+      }
+    },
+    {
+      "id": "113457509042486712033253829404651824623573156819178626610166230780356146399312",
+      "policyId": "796cec9d-ae2f-4610-8852-7105b420a3a5",
+      "policyVersion": 1,
+      "status": "FILLED",
+      "wallet": "0xF35394390304749aE8A88C9ce7E6B2fa8E4f580F",
+      "chainId": 31337,
+      "walletAuthorization": "safe_owner_signatures",
+      "safe": {
+        "address": "0xf35394390304749ae8a88c9ce7e6b2fa8e4f580f",
+        "singleton": "0x52f702e50e681186f2fd3aff5cb943b99e0f0095",
+        "version": "1.4.1",
+        "owners": [
+          "0x3eaa94698d1bea30bd9f807e7d103e1f3fe937da",
+          "0x5a4f0480901badf80191d8b1dce8c67194d0ccd1"
+        ],
+        "threshold": 2,
+        "nonce": "1"
+      },
+      "safeTxHash": "0x7f23d9522594636392181094d8d2503fc7c0cede4857ae43cb13512496fc0929",
+      "transaction": {
+        "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
+        "value": "0",
+        "data": "0x8d80ff0a0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000055600933f19fc75075ca810746569b0cea05b2ad9ae7a00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000124919e0ac0fad6aca7d216686862f2eb0f6100f28ed3ce0dd8cf530138ce6c9dbda3568850000000000000000000000000bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c00000000000000000000000055d398326f99059ff775485246999027b319795500000000000000000000000000000000000000000000000000038d7ea4c68000000000000000000000000000000000000000000000000000065c16f146f75e34000000000000000000000000000000000000000000000000000000006b37bb0500000000000000000000000000000000000000000000000000000000000000e0000000000000000000000000000000000000000000000000000000000000000100000000000000000000000010ed43c718714eb63d5aa57b78b54704e256024e00bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000044095ea7b300000000000000000000000010ed43c718714eb63d5aa57b78b54704e256024e000000000000000000000000000000000000000000000000000000000000000000bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000044095ea7b300000000000000000000000010ed43c718714eb63d5aa57b78b54704e256024e00000000000000000000000000000000000000000000000000038d7ea4c680000010ed43c718714eb63d5aa57b78b54704e256024e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010438ed173900000000000000000000000000000000000000000000000000038d7ea4c68000000000000000000000000000000000000000000000000000065c16f146f75e3400000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000f35394390304749ae8a88c9ce7e6b2fa8e4f580f000000000000000000000000000000000000000000000000000000006b37bb050000000000000000000000000000000000000000000000000000000000000002000000000000000000000000bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c00000000000000000000000055d398326f99059ff775485246999027b319795500bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000044095ea7b300000000000000000000000010ed43c718714eb63d5aa57b78b54704e256024e000000000000000000000000000000000000000000000000000000000000000000933f19fc75075ca810746569b0cea05b2ad9ae7a000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000647da5639c0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000100000000000000000000000010ed43c718714eb63d5aa57b78b54704e256024e00000000000000000000",
+        "operation": 1,
+        "safeTxGas": "0",
+        "baseGas": "0",
+        "gasPrice": "0",
+        "gasToken": "0x0000000000000000000000000000000000000000",
+        "refundReceiver": "0x0000000000000000000000000000000000000000",
+        "nonce": "1"
+      },
+      "calls": [
+        {
+          "to": "0x933F19FC75075cA810746569b0cEa05B2Ad9Ae7a",
+          "value": "0",
+          "data": "0x919e0ac0fad6aca7d216686862f2eb0f6100f28ed3ce0dd8cf530138ce6c9dbda3568850000000000000000000000000bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c00000000000000000000000055d398326f99059ff775485246999027b319795500000000000000000000000000000000000000000000000000038d7ea4c68000000000000000000000000000000000000000000000000000065c16f146f75e34000000000000000000000000000000000000000000000000000000006b37bb0500000000000000000000000000000000000000000000000000000000000000e0000000000000000000000000000000000000000000000000000000000000000100000000000000000000000010ed43c718714eb63d5aa57b78b54704e256024e",
+          "purpose": "Start exact-input/output and deadline checkpoint"
+        },
+        {
+          "to": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+          "value": "0",
+          "data": "0x095ea7b300000000000000000000000010ed43c718714eb63d5aa57b78b54704e256024e0000000000000000000000000000000000000000000000000000000000000000",
+          "purpose": "Reset existing router allowance"
+        },
+        {
+          "to": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+          "value": "0",
+          "data": "0x095ea7b300000000000000000000000010ed43c718714eb63d5aa57b78b54704e256024e00000000000000000000000000000000000000000000000000038d7ea4c68000",
+          "purpose": "Approve only this batch's exact router input"
+        },
+        {
+          "to": "0x10ED43C718714eb63d5aA57B78B54704E256024E",
+          "value": "0",
+          "data": "0x38ed173900000000000000000000000000000000000000000000000000038d7ea4c68000000000000000000000000000000000000000000000000000065c16f146f75e3400000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000f35394390304749ae8a88c9ce7e6b2fa8e4f580f000000000000000000000000000000000000000000000000000000006b37bb050000000000000000000000000000000000000000000000000000000000000002000000000000000000000000bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c00000000000000000000000055d398326f99059ff775485246999027b3197955",
+          "purpose": "Swap to the Safe with the signed minimum and deadline"
+        },
+        {
+          "to": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+          "value": "0",
+          "data": "0x095ea7b300000000000000000000000010ed43c718714eb63d5aa57b78b54704e256024e0000000000000000000000000000000000000000000000000000000000000000",
+          "purpose": "Clear remaining router allowance"
+        },
+        {
+          "to": "0x933F19FC75075cA810746569b0cEa05B2Ad9Ae7a",
+          "value": "0",
+          "data": "0x7da5639c0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000100000000000000000000000010ed43c718714eb63d5aa57b78b54704e256024e",
+          "purpose": "Assert exact input, minimum output and zero remaining allowances"
+        }
+      ],
+      "providers": [
+        "PancakeSwap V2"
+      ],
+      "draft": {
+        "id": "113457509042486712033253829404651824623573156819178626610166230780356146399312",
+        "tokenIn": "WBNB",
+        "tokenOut": "USDT",
+        "amountIn": "0.001",
+        "minOut": "0.458266487618494004 USDT",
+        "quotedOut": "0.462895442038882833 USDT",
+        "route": "PancakeSwap V2",
+        "slippage": "1.0%",
+        "partial": false,
+        "deadline": 1798814469,
+        "domain": "AgentWallet \u00b7 v1 \u00b7 chainId 31337",
+        "intent": {
+          "tokenIn": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+          "tokenOut": "0x55d398326f99059fF775485246999027B3197955",
+          "amountIn": "1000000000000000",
+          "minAmountOut": "458266487618494004",
+          "nonce": "113457509042486712033253829404651824623573156819178626610166230780356146399312",
+          "deadline": 1798814469,
+          "allowPartialFill": false
+        },
+        "wallet": "0xF35394390304749aE8A88C9ce7E6B2fa8E4f580F"
+      },
+      "cancellationStarted": false,
+      "spendingAdmission": {
+        "utcDay": "2027-01-01",
+        "token": "WBNB",
+        "amountRaw": "1000000000000000",
+        "state": "COMMITTED",
+        "usdMicro": "459960",
+        "valuation": {
+          "token": "WBNB",
+          "amountRaw": "1000000000000000",
+          "usdMicro": "459960",
+          "price": {
+            "feed": "0x0567F2323251f0Aab15c8dFb1967E4e8A7D42aeE",
+            "description": "BNB / USD",
+            "answer": "45996000000",
+            "decimals": 8,
+            "roundId": "55340232221132375613",
+            "updatedAt": 1798814132,
+            "observedAt": 1798814163,
+            "blockNumber": "142768522",
+            "blockHash": "0x44eec975aa877583bf633952436b072bcc22719ead752634e99871f44a96ca56",
+            "blockTimestamp": 1798814164,
+            "maxAgeSeconds": 60
+          },
+          "sourceChainId": 56
+        }
+      },
+      "execution": {
+        "settlementStatus": "FILLED",
+        "message": "The real Safe and atomic checkpoint confirmed the exact owner-authorized full fill.",
+        "recordType": "application",
+        "chainEvidence": {
+          "source": "rpc",
+          "chainId": 31337,
+          "observedAt": "2027-01-01T14:36:13.168783527Z",
+          "coverage": "observed_transactions",
+          "completeness": "complete",
+          "gasUsed": "338738",
+          "transactions": [
+            {
+              "transactionHash": "0x0d7f28a876a41b1de5b07b286f29454bbb31eff4e74ec53a3dd603d94a7ac01d",
+              "from": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "to": "0xf35394390304749ae8a88c9ce7e6b2fa8e4f580f",
+              "operation": "execution",
+              "status": "success",
+              "blockHash": "0x32b79fd2fa454b70f7d7ba6e92bf9ef8ed972a23d5ed2736c6692a4bf66fc5af",
+              "blockNumber": "142767824",
+              "gasUsed": "338738"
+            }
+          ]
+        },
+        "chainId": 31337,
+        "safeTxHash": "0x7f23d9522594636392181094d8d2503fc7c0cede4857ae43cb13512496fc0929",
+        "trade": {
+          "id": 42,
+          "createdAt": "2027-01-01T14:36:13.170297129Z",
+          "status": "FILLED",
+          "tokenIn": "WBNB",
+          "tokenOut": "USDT",
+          "amountIn": "0.001",
+          "route": "Safe atomic MultiSendCallOnly",
+          "quotedOut": "462895442038882833",
+          "minAmountOut": "0.458266487618494004",
+          "realizedOut": "0.462895442038882833",
+          "nonce": "113457509042486712033253829404651824623573156819178626610166230780356146399312",
+          "txHash": "0x0d7f28a876a41b1de5b07b286f29454bbb31eff4e74ec53a3dd603d94a7ac01d",
+          "reasons": "",
+          "wallet": "0xF35394390304749aE8A88C9ce7E6B2fa8E4f580F"
+        }
+      },
+      "reconciliation": {
+        "outcome": "NOT_CHECKED"
+      }
+    },
+    {
+      "id": "29365239345628073750073508933471651037167591766007870494438308144057820879924",
+      "policyId": "796cec9d-ae2f-4610-8852-7105b420a3a5",
+      "policyVersion": 1,
+      "status": "CANCELLED",
+      "wallet": "0xF35394390304749aE8A88C9ce7E6B2fa8E4f580F",
+      "chainId": 31337,
+      "walletAuthorization": "safe_owner_signatures",
+      "safe": {
+        "address": "0xf35394390304749ae8a88c9ce7e6b2fa8e4f580f",
+        "singleton": "0x52f702e50e681186f2fd3aff5cb943b99e0f0095",
+        "version": "1.4.1",
+        "owners": [
+          "0x3eaa94698d1bea30bd9f807e7d103e1f3fe937da",
+          "0x5a4f0480901badf80191d8b1dce8c67194d0ccd1"
+        ],
+        "threshold": 2,
+        "nonce": "2"
+      },
+      "safeTxHash": "0x9605f6f966367d1337ae6eac44dfb8faeaca27ebddae0cfcbbac82b3f91c1e66",
+      "transaction": {
+        "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
+        "value": "0",
+        "data": "0x8d80ff0a0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000024b00933f19fc75075ca810746569b0cea05b2ad9ae7a00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000104919e0ac040ec22eff8dccdd8420c9f1cf211fe14c7b639742fda6a8f7df81ac44de79c340000000000000000000000000000000000000000000000000000000000000000000000000000000000000000bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c00000000000000000000000000000000000000000000000000038d7ea4c6800000000000000000000000000000000000000000000000000000038d7ea4c68000000000000000000000000000000000000000000000000000000000006b37bb4700000000000000000000000000000000000000000000000000000000000000e0000000000000000000000000000000000000000000000000000000000000000000bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c00000000000000000000000000000000000000000000000000038d7ea4c680000000000000000000000000000000000000000000000000000000000000000004d0e30db000933f19fc75075ca810746569b0cea05b2ad9ae7a000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000447da5639c00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "operation": 1,
+        "safeTxGas": "0",
+        "baseGas": "0",
+        "gasPrice": "0",
+        "gasToken": "0x0000000000000000000000000000000000000000",
+        "refundReceiver": "0x0000000000000000000000000000000000000000",
+        "nonce": "2"
+      },
+      "calls": [
+        {
+          "to": "0x933F19FC75075cA810746569b0cEa05B2Ad9Ae7a",
+          "value": "0",
+          "data": "0x919e0ac040ec22eff8dccdd8420c9f1cf211fe14c7b639742fda6a8f7df81ac44de79c340000000000000000000000000000000000000000000000000000000000000000000000000000000000000000bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c00000000000000000000000000000000000000000000000000038d7ea4c6800000000000000000000000000000000000000000000000000000038d7ea4c68000000000000000000000000000000000000000000000000000000000006b37bb4700000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000000",
+          "purpose": "Start exact-input/output and deadline checkpoint"
+        },
+        {
+          "to": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+          "value": "1000000000000000",
+          "data": "0xd0e30db0",
+          "purpose": "Wrap native BNB into WBNB"
+        },
+        {
+          "to": "0x933F19FC75075cA810746569b0cEa05B2Ad9Ae7a",
+          "value": "0",
+          "data": "0x7da5639c00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000",
+          "purpose": "Assert exact input, minimum output and zero remaining allowances"
+        }
+      ],
+      "providers": [
+        "WBNB.deposit"
+      ],
+      "draft": {
+        "id": "29365239345628073750073508933471651037167591766007870494438308144057820879924",
+        "tokenIn": "BNB",
+        "tokenOut": "WBNB",
+        "amountIn": "0.001",
+        "minOut": "0.001 WBNB",
+        "quotedOut": "0.001 WBNB",
+        "route": "WBNB.deposit",
+        "slippage": "0%",
+        "partial": false,
+        "deadline": 1798814535,
+        "domain": "AgentWallet \u00b7 v1 \u00b7 chainId 31337",
+        "intent": {
+          "tokenIn": "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE",
+          "tokenOut": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+          "amountIn": "1000000000000000",
+          "minAmountOut": "1000000000000000",
+          "nonce": "29365239345628073750073508933471651037167591766007870494438308144057820879924",
+          "deadline": 1798814535,
+          "allowPartialFill": false
+        },
+        "wallet": "0xF35394390304749aE8A88C9ce7E6B2fa8E4f580F"
+      },
+      "cancellationStarted": true,
+      "execution": {
+        "settlementStatus": "CANCELLED",
+        "message": "The Safe permanently invalidated this exact checkpoint operation; its original batch cannot execute again.",
+        "recordType": "application",
+        "transactionSubmission": false,
+        "chainId": 31337,
+        "safeTxHash": "0x9605f6f966367d1337ae6eac44dfb8faeaca27ebddae0cfcbbac82b3f91c1e66",
+        "resolutionEvidence": {
+          "source": "rpc",
+          "deadlineExpired": false,
+          "blockHash": "0x3f92aa041021a8b072d94def8c9f762ba60e1e963b31025d40ba02d416c2b501",
+          "blockNumber": 142767825,
+          "operationRevoked": true,
+          "forkBlock": 142767811
+        },
+        "cancellationChainEvidence": {
+          "source": "rpc",
+          "chainId": 31337,
+          "observedAt": "2027-01-01T14:37:18.951169573Z",
+          "coverage": "observed_transactions",
+          "completeness": "complete",
+          "gasUsed": "88372",
+          "transactions": [
+            {
+              "transactionHash": "0x067b0f58c12b60bb4f3d65d951b5d6f727b0f43a9eeca376a5e8bc77a1b19613",
+              "from": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "to": "0xf35394390304749ae8a88c9ce7e6b2fa8e4f580f",
+              "operation": "execution",
+              "status": "success",
+              "blockHash": "0x3f92aa041021a8b072d94def8c9f762ba60e1e963b31025d40ba02d416c2b501",
+              "blockNumber": "142767825",
+              "gasUsed": "88372"
+            }
+          ]
+        }
+      },
+      "reconciliation": {
+        "detail": "Safe identity and complete event history were checked; the original batch cannot execute again.",
+        "outcome": "SAFE_REVOCATION_OR_EXPIRY_CONFIRMED",
+        "checkedAt": 1798814238
+      }
+    }
+  ],
+  "ledger": {
+    "units": "raw_token_units",
+    "unresolvedHoldsCarryForward": true,
+    "policyId": "796cec9d-ae2f-4610-8852-7105b420a3a5",
+    "committed": {
+      "BNB": "1000000000000000",
+      "WBNB": "1000000000000000"
+    },
+    "utcDay": "2027-01-01",
+    "usd": {
+      "units": "micro_usd",
+      "unvaluedAdmissions": 0,
+      "held": "0",
+      "committed": "919920"
+    },
+    "held": {},
+    "accounting": "authorized_input_maximum"
+  },
+  "applicationTopology": "single public app process; two-JVM admission separately verified locally"
+}

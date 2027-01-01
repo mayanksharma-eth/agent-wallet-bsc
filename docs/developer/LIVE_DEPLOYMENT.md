@@ -201,3 +201,40 @@ consistent nonempty H2 backup and private backup directory were verified. The
 temporary exact-workstation SSH rule was removed; a fresh OCI read confirmed zero
 matching rules. Local review app and newly created test nodes were stopped after
 saving fork state. Pre-existing local nodes and public services were preserved.
+
+## Remaining roadmap release — 2027-01-01
+
+Backend `bf10cbd930b9e4e2b98c45d6727e358c8a981cfe` was deployed as
+`mandate-roadmap-20270101T143300Z`. Image identity, archive checksum, backup and
+preserved-services checks are in [roadmap-deployment-verification.json](roadmap-deployment-verification.json).
+The app was recreated after a consistent H2 backup; Anvil, keeper, tunnel and
+operator environment were preserved. Safe, tenant MCP, reconciliation, live DB
+retention and operator monitoring are enabled. Legacy demo MCP remains disabled.
+
+Validation: 136 Java tests, seven pure checkpoint contract tests and six CI jobs
+passed. Real local EOA/order/Safe recovery tests resolved known mined full fills
+from controlled UNKNOWN/HELD fixtures without resubmission or duplicate spending.
+Two JVMs shared one H2 TCP database for mutex/quota/admission tests and restart
+persistence. The public deployment remains one app process.
+
+Public verification used a real pinned 2-of-2 Safe: ERC-1271 ownership/funding,
+actual Safe.execTransaction wrap/swap, zero allowances, concurrent admission,
+permanent owner-signed revocation, idempotent no-send replay and management key
+revocation. The official MCP client passed protocol negotiation, scope/tenant
+isolation, shared REST idempotency, Origin denial and the guest quota. Authenticated
+operator checks were healthy with every expected job present; unauthenticated
+operator routes returned 401. See the Safe/MCP/operations public JSON reports.
+
+Portal commit `1e1c157` deployed successfully on Vercel. Its generated reference
+includes 50 routes, Safe and tenant MCP. The published SDK remains immutable
+`mandate-fund-sdk@0.3.0`; Safe/order lifecycles use HTTP or MCP. CoW chain-support
+assessment is complete, but its adapter remains unavailable without verified
+private-fork services. No mainnet execution, hosted Privy provisioning or audit
+is claimed.
+
+Portal validation included lint, npm tests, production build and 12 responsive
+checks across the homepage, docs and API reference at 320/390/768/1440px, locally
+and publicly. Obscura confirmed the live API page title and Safe/MCP/reconciliation
+routes with 50 endpoint rows. The older full-homepage browser script still expects
+the previously removed Daily allocation scenario and stops at that selector; it
+was not used as the release gate for these documentation changes.

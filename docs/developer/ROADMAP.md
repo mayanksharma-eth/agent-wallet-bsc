@@ -94,8 +94,9 @@ profile, including mobile import, cancellation and actual signed fork settlement
 
 ## Remaining roadmap implementation — 2027-01-01
 
-The remaining increment is implemented in the isolated release worktree and is
-under release validation. It is not yet a claim of public deployment.
+The remaining increment is implemented and deployed on backend `bf10cbd`.
+All six CI jobs passed. Public real Safe and official MCP client checks passed;
+see [deployment evidence](roadmap-deployment-verification.json).
 
 - Safe/modern ERC-1271: pinned real Safe 1.4.1/SafeL2, actual owner signatures,
   atomic full-fill checkpoint, permanent owner-signed operation revocation.

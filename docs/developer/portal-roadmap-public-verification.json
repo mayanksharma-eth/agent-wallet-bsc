@@ -1,0 +1,80 @@
+{
+  "testedAt": "2027-01-01T14:40:52.710Z",
+  "baseUrl": "https://www.mandate.fund",
+  "checks": [
+    {
+      "route": "/",
+      "width": 320,
+      "status": 200,
+      "noDocumentOverflow": true
+    },
+    {
+      "route": "/",
+      "width": 390,
+      "status": 200,
+      "noDocumentOverflow": true
+    },
+    {
+      "route": "/",
+      "width": 768,
+      "status": 200,
+      "noDocumentOverflow": true
+    },
+    {
+      "route": "/",
+      "width": 1440,
+      "status": 200,
+      "noDocumentOverflow": true
+    },
+    {
+      "route": "/docs",
+      "width": 320,
+      "status": 200,
+      "noDocumentOverflow": true
+    },
+    {
+      "route": "/docs",
+      "width": 390,
+      "status": 200,
+      "noDocumentOverflow": true
+    },
+    {
+      "route": "/docs",
+      "width": 768,
+      "status": 200,
+      "noDocumentOverflow": true
+    },
+    {
+      "route": "/docs",
+      "width": 1440,
+      "status": 200,
+      "noDocumentOverflow": true
+    },
+    {
+      "route": "/docs/api",
+      "width": 320,
+      "status": 200,
+      "noDocumentOverflow": true
+    },
+    {
+      "route": "/docs/api",
+      "width": 390,
+      "status": 200,
+      "noDocumentOverflow": true
+    },
+    {
+      "route": "/docs/api",
+      "width": 768,
+      "status": 200,
+      "noDocumentOverflow": true
+    },
+    {
+      "route": "/docs/api",
+      "width": 1440,
+      "status": 200,
+      "noDocumentOverflow": true
+    }
+  ],
+  "javascriptErrors": [],
+  "scope": "Updated homepage, documentation and generated API reference at phone/tablet/desktop widths; no wallet signing, email or external financial execution performed."
+}

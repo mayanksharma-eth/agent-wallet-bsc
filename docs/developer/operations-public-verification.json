@@ -1,0 +1,76 @@
+{
+  "testedAt": "2027-01-01T14:39:28Z",
+  "baseUrl": "https://demo.mandate.fund",
+  "authenticatedOperatorChecks": {
+    "health": {
+      "uptimeSeconds": 330,
+      "orders": {
+        "CANCELLED": 2,
+        "FILLED": 1
+      },
+      "missingJobs": [],
+      "database": "reachable",
+      "status": "ok",
+      "unresolved": 0,
+      "jobs": [
+        {
+          "processed": 0,
+          "completedAt": 1798814357,
+          "name": "fork-readiness",
+          "successful": true
+        },
+        {
+          "processed": 0,
+          "completedAt": 1798814307,
+          "name": "intent-reconciliation",
+          "successful": true
+        },
+        {
+          "processed": 0,
+          "completedAt": 1798814307,
+          "name": "order-reconciliation",
+          "successful": true
+        },
+        {
+          "processed": 0,
+          "completedAt": 1798814097,
+          "name": "retention",
+          "successful": true
+        },
+        {
+          "processed": 0,
+          "completedAt": 1798814322,
+          "name": "safe-reconciliation",
+          "successful": true
+        }
+      ],
+      "intents": {
+        "AUTHORIZED": 2,
+        "CANCELLED": 1,
+        "DRAFT": 1,
+        "FILLED": 11
+      },
+      "retention": {
+        "replayTombstonesRetained": true,
+        "scope": "live_database",
+        "terminalDays": 90,
+        "enabled": true,
+        "uncertainEvidenceRetained": true
+      }
+    },
+    "retention": {
+      "replayTombstonesRetained": true,
+      "scope": "live_database",
+      "terminalDays": 90,
+      "enabled": true,
+      "uncertainEvidenceRetained": true
+    },
+    "metrics": {
+      "prometheus": true,
+      "heldGaugePresent": true
+    }
+  },
+  "unauthenticatedRoutesRefused": true,
+  "aggregateOnlyNoWalletsOrCredentials": true,
+  "cacheControlNoStore": true
+}

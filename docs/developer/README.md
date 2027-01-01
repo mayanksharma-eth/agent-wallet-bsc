@@ -350,4 +350,5 @@ exact micro-USD and never assume a stablecoin peg.
 See [Safe / ERC-1271](SAFE.md), [tenant MCP](TENANT_MCP.md),
 [reconciliation / monitoring / retention / coordination](OPERATIONS.md), and
 [CoW chain assessment](COW_CHAIN_SUPPORT.md). Check actual feature flags in
-capabilities before use; local verification does not establish public rollout.
+capabilities before use. The 2027-01-01 rollout and public checks are recorded in
+[roadmap deployment evidence](roadmap-deployment-verification.json).
