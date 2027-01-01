@@ -9,3 +9,7 @@ docs
 sdk/node_modules
 sdk/dist
 web/node_modules
+contracts/node_modules
+contracts/out
+contracts/cache
+scripts/integration/node_modules

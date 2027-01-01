@@ -37,6 +37,9 @@ public class DeveloperAccess {
     private final WalletProperties props;
     private final String origin,host;
     private final boolean fundingEnabled;
+    private WalletSignatures signatures;
+    @org.springframework.beans.factory.annotation.Autowired
+    void signatures(WalletSignatures signatures){this.signatures=signatures;}
     public DeveloperAccess(DeveloperStore store,JdbcClient db,Chain chain,WalletProperties props,
             @Value("${mandate.sandbox-url:https://demo.mandate.fund}") String origin,
             @Value("${mandate.sandbox-funding-enabled:false}") boolean fundingEnabled) {
@@ -54,6 +57,9 @@ public class DeveloperAccess {
         if(props.chainId()!=31337) throw new DeveloperApiException(503,"SANDBOX_ONLY","This service is restricted to chain 31337.");
     }
     public Challenge challenge(String wallet,String purpose,String subject) {
+        return store.capacity("challenges-capacity",()->challengeLocked(wallet,purpose,subject));
+    }
+    private Challenge challengeLocked(String wallet,String purpose,String subject) {
         fork();wallet=address(wallet);
         if(db.sql("SELECT count(*) FROM developer_wallet_challenges WHERE wallet=? AND created_at>? AND consumed=FALSE")
                 .params(wallet,DeveloperStore.now()-60).query(Integer.class).single()>=5)
@@ -81,6 +87,7 @@ public class DeveloperAccess {
         return proof.wallet();
     }
     private boolean valid(String wallet,String message,String signature) {
+        if(signatures!=null)return signatures.personal(wallet,message,signature);
         if(signature==null || !signature.matches("0x[0-9a-fA-F]{130}")) return false;
         try {
             byte[] bytes=Numeric.hexStringToByteArray(signature);
@@ -91,6 +98,9 @@ public class DeveloperAccess {
     }
     public Login login(String id,String signature) {
         String wallet=consume(id,signature,"login","public-login");
+        return store.capacity("accounts-capacity",()->loginWallet(wallet));
+    }
+    private Login loginWallet(String wallet) {
         if(db.sql("SELECT count(*) FROM developer_keys WHERE kind='session' AND revoked=FALSE AND expires>?").param(DeveloperStore.now()).query(Integer.class).single()>=10000)
             throw new DeveloperApiException(503,"ACCOUNT_CAPACITY","Developer sign-in capacity reached; try again later.");
         String tenant="developer:"+DeveloperStore.hash(wallet),token="mnd_login_"+store.secret();
@@ -106,10 +116,15 @@ public class DeveloperAccess {
         return new KeyView(id,name,scopes.stream().sorted().toList(),kind,now,expires,false);
     }
     public synchronized CreatedKey createKey(String tenant,String name,Set<String> scopes,int days,String idempotencyKey) {
+        return store.capacity("keys-capacity",()->createKeyLocked(tenant,name,scopes,days,idempotencyKey));
+    }
+    private CreatedKey createKeyLocked(String tenant,String name,Set<String> scopes,int days,String idempotencyKey) {
         if(name==null || name.isBlank() || name.length()>80 || name.chars().anyMatch(Character::isISOControl)) throw new IllegalArgumentException("Key name must contain 1–80 printable characters.");
         if(scopes==null || scopes.isEmpty() || !DeveloperApiFilter.APPLICATION_SCOPES.containsAll(scopes)) throw new IllegalArgumentException("Choose supported application scopes; application keys cannot manage other credentials.");
         if(days<1 || days>90) throw new IllegalArgumentException("Key expiry must be 1–90 days.");
         if(idempotencyKey==null || !idempotencyKey.matches("[A-Za-z0-9._:-]{8,128}")) throw new DeveloperApiException(400,"IDEMPOTENCY_REQUIRED","Supply an Idempotency-Key of 8–128 permitted characters.");
+        if(db.sql("SELECT COUNT(*) FROM developer_key_tombstones WHERE tenant=? AND request_hash=?").params(tenant,DeveloperStore.hash(idempotencyKey)).query(Integer.class).single()>0)
+            throw new DeveloperApiException(409,"KEY_ALREADY_CREATED","This key-creation request has expired; its one-time secret cannot be retrieved or recreated.");
         if(db.sql("SELECT count(*) FROM developer_keys WHERE tenant=? AND kind='application' AND revoked=FALSE AND expires>?").params(tenant,DeveloperStore.now()).query(Integer.class).single()>=20)
             throw new DeveloperApiException(409,"KEY_CAPACITY","Revoke an existing key before creating another.");
         String token="mnd_sbx_"+store.secret();
@@ -121,7 +136,7 @@ public class DeveloperAccess {
                 .params(tenant,limit,offset).query((r,n)->new KeyView(r.getString("id"),r.getString("name"),List.of(store.decode(r.getString("scopes"),String[].class)),r.getString("kind"),r.getLong("created_at"),r.getLong("expires"),r.getBoolean("revoked"))).list();
     }
     public Map<String,Object> revoke(String tenant,String id) {
-        if(db.sql("UPDATE developer_keys SET revoked=TRUE WHERE tenant=? AND id=? AND kind='application'").params(tenant,id).update()!=1) throw DeveloperApiException.notFound();
+        if(db.sql("UPDATE developer_keys SET revoked=TRUE,revoked_at=? WHERE tenant=? AND id=? AND kind='application'").params(DeveloperStore.now(),tenant,id).update()!=1) throw DeveloperApiException.notFound();
         return Map.of("id",id,"revoked",true);
     }
     public Map<String,Object> logout(String tenant,String digest) {
@@ -150,8 +165,7 @@ public class DeveloperAccess {
         long forkBlock=chain.forkBlock();
         String token=props.tokens().get("WBNB").address();
         if(forkBlock<=0 || "0x".equals(chain.code(token))) throw new DeveloperApiException(503,"FORK_NOT_READY","Funding requires an actual BSC fork with the configured wrapped token deployed.");
-        try { db.sql("INSERT INTO sandbox_funding(session_id,wallet,fork_block,status,created_at) VALUES(?,?,?,'PENDING',?)").params(p.sessionId(),wallet,forkBlock,DeveloperStore.now()).update(); }
-        catch(DuplicateKeyException e) { throw new DeveloperApiException(409,"ALREADY_FUNDED","This session or wallet already requested funding on this fork. Inspect its balances before requesting anything else."); }
+        store.admitFunding(p.sessionId(),wallet,forkBlock);
         try {
             BigInteger bnb=BigInteger.TEN.pow(17),wrapped=BigInteger.TEN.pow(16).multiply(BigInteger.TWO);
             BigInteger before=wrappedBalance(token,wallet);

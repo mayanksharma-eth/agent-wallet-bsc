@@ -1,0 +1,11 @@
+{
+  "testedAt": "2027-01-01T14:29:55Z",
+  "environment": "isolated shared-H2 private BSC fork",
+  "fixture": "A real full-fill order was restored to UNKNOWN/HELD locally, preserving its signed terms, canonical receipt and complete event history.",
+  "resourceId": "3",
+  "transactionHash": "0xe81d97256b72c8945d8cdef7a644ac67253f71c30365bbd6a852912f9584c25a",
+  "reconciledStatus": "FILLED",
+  "reservation": "COMMITTED",
+  "reconciliationSentNoTransaction": true,
+  "allowanceCleanupSentNoTransaction": true
+}

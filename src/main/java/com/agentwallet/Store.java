@@ -71,7 +71,7 @@ public class Store {
 
     /** One wallet's attempts, newest first. */
     public List<Trade> trades(String wallet, int limit) {
-        return jdbc.sql("SELECT * FROM trades WHERE wallet = ? AND NOT EXISTS (SELECT 1 FROM developer_intents d WHERE d.id=trades.nonce) ORDER BY id DESC LIMIT ?").params(wallet, limit).query(Trade.class).list();
+        return jdbc.sql("SELECT * FROM trades WHERE wallet = ? AND NOT EXISTS (SELECT 1 FROM developer_intents d WHERE d.id=trades.nonce) AND NOT EXISTS (SELECT 1 FROM developer_resource_tombstones t WHERE t.resource_kind='intent' AND t.resource_id=trades.nonce) ORDER BY id DESC LIMIT ?").params(wallet, limit).query(Trade.class).list();
     }
 
     /** The last turns of a chat, oldest first. */

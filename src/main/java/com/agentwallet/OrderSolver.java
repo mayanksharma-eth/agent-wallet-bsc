@@ -40,6 +40,8 @@ class OrderSolver {
     }
 
     Chain settlementChain() {return chain;}
+    @org.springframework.beans.factory.annotation.Autowired
+    void coordination(DeveloperCoordination coordination) {chain.coordination(coordination);}
 
     @Scheduled(fixedDelay = 5000, initialDelay = 8000)
     public void tick() {

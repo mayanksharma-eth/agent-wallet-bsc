@@ -1,0 +1,12 @@
+{
+  "assessedAt": "2027-01-01",
+  "officialReference": "https://docs.cow.fi/reference/networks-and-deployments",
+  "listedUpstreamChainId": 56,
+  "listedProductionApi": "https://api.cow.fi/bnb",
+  "readOnlyVersionObservation": "v2.394.5@2ddfb1697e1438412e66dde6101aacbfaeb99cd5",
+  "mandateExecutionChainId": 31337,
+  "privateForkOrderbookServiceVerified": false,
+  "mandateCowAdapterEnabled": false,
+  "decision": "BNB mainnet support does not establish a CoW service on Mandate's private fork. No quote/order submission integration is enabled.",
+  "nextGate": "Use a separately approved supported test environment or operate and verify a private orderbook/solver against chain 31337, then verify settlement bytecode, domain and vault relayer before any approval or signature."
+}

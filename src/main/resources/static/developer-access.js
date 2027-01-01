@@ -2,7 +2,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const storageKey = 'mandate-developer-login';
-  const scopes = ['policies:read', 'policies:write', 'policies:evaluate', 'intents:read', 'intents:write', 'intents:simulate', 'intents:authorize', 'intents:execute', 'executions:read', 'orders:read', 'orders:write', 'orders:authorize', 'orders:execute', 'orders:cancel'];
+  const scopes = ['policies:read', 'policies:write', 'policies:evaluate', 'intents:read', 'intents:write', 'intents:simulate', 'intents:authorize', 'intents:execute', 'executions:read', 'executions:reconcile', 'orders:read', 'orders:write', 'orders:authorize', 'orders:execute', 'orders:cancel', 'safe:read', 'safe:write', 'safe:authorize', 'safe:execute', 'safe:cancel', 'mcp:use'];
   let login;
   try { login = JSON.parse(sessionStorage.getItem(storageKey) || 'null'); } catch { sessionStorage.removeItem(storageKey); }
   if (login && login.expiresAt * 1000 <= Date.now()) { login = undefined; sessionStorage.removeItem(storageKey); }

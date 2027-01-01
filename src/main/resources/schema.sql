@@ -176,3 +176,53 @@ CREATE TABLE IF NOT EXISTS developer_order_cancellations (
 CREATE INDEX IF NOT EXISTS developer_order_cancellations_expiry ON developer_order_cancellations(deadline);
 CREATE TABLE IF NOT EXISTS developer_resource_locks (name VARCHAR(64) PRIMARY KEY);
 MERGE INTO developer_resource_locks(name) KEY(name) VALUES('orders-capacity');
+
+-- Connection-owned row locks coordinate processes using the same JDBC database.
+-- Lock connections are deliberately separate from resource/admission transactions.
+CREATE TABLE IF NOT EXISTS developer_coordination (
+  lock_key VARCHAR(96) PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS developer_rate_events (
+  id VARCHAR(64) PRIMARY KEY, subject_hash VARCHAR(64) NOT NULL, admitted_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS developer_rate_window ON developer_rate_events(subject_hash,admitted_at);
+ALTER TABLE developer_intents ADD COLUMN IF NOT EXISTS fork_block BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE developer_intents ADD COLUMN IF NOT EXISTS execution_started_at BIGINT NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS developer_reconciliation (
+  tenant VARCHAR(128) NOT NULL, resource_id VARCHAR(96) NOT NULL, checked_at BIGINT NOT NULL,
+  outcome VARCHAR(40) NOT NULL, detail VARCHAR(500) NOT NULL,
+  PRIMARY KEY(tenant,resource_id)
+);
+ALTER TABLE developer_intents ADD COLUMN IF NOT EXISTS completed_at BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE developer_idempotency ADD COLUMN IF NOT EXISTS expired BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE TABLE IF NOT EXISTS developer_resource_tombstones (
+  tenant VARCHAR(128) NOT NULL, resource_kind VARCHAR(16) NOT NULL, resource_id VARCHAR(96) NOT NULL,
+  expired_at BIGINT NOT NULL, PRIMARY KEY(resource_kind,resource_id)
+);
+CREATE INDEX IF NOT EXISTS developer_tombstones_tenant ON developer_resource_tombstones(tenant,resource_kind,resource_id);
+CREATE TABLE IF NOT EXISTS developer_job_status (
+  job VARCHAR(40) PRIMARY KEY, completed_at BIGINT NOT NULL, successful BOOLEAN NOT NULL, processed INT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS developer_funding_admissions (
+  subject_hash VARCHAR(64) PRIMARY KEY, session_hash VARCHAR(64) NOT NULL UNIQUE
+);
+MERGE INTO developer_resource_locks(name) KEY(name) VALUES('funding-capacity');
+MERGE INTO developer_resource_locks(name) KEY(name) VALUES('keys-capacity');
+MERGE INTO developer_resource_locks(name) KEY(name) VALUES('sessions-capacity');
+ALTER TABLE developer_keys ADD COLUMN IF NOT EXISTS revoked_at BIGINT NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS developer_key_tombstones (
+  tenant VARCHAR(128) NOT NULL, request_hash VARCHAR(64) NOT NULL, PRIMARY KEY(tenant,request_hash)
+);
+
+MERGE INTO developer_resource_locks(name) KEY(name) VALUES('challenges-capacity');
+MERGE INTO developer_resource_locks(name) KEY(name) VALUES('accounts-capacity');
+ALTER TABLE developer_intents ADD COLUMN IF NOT EXISTS wallet_kind VARCHAR(16) NOT NULL DEFAULT 'eoa';
+-- Threshold Safe and nested ERC-1271 signatures may contain multiple owner proofs.
+ALTER TABLE developer_intents ALTER COLUMN signature SET DATA TYPE VARCHAR(32770);
+CREATE TABLE IF NOT EXISTS developer_safe_intents (
+  intent_id VARCHAR(80) PRIMARY KEY REFERENCES developer_intents(id) ON DELETE CASCADE,
+  tenant VARCHAR(128) NOT NULL, envelope CLOB NOT NULL, safe_tx_hash VARCHAR(66) NOT NULL,
+  created_block BIGINT NOT NULL, cancel_signature CLOB, cancel_started BOOLEAN NOT NULL DEFAULT FALSE,
+  cancel_evidence CLOB
+);
+CREATE INDEX IF NOT EXISTS developer_safe_tenant ON developer_safe_intents(tenant,intent_id);

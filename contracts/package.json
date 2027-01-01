@@ -1,0 +1,9 @@
+{
+  "name": "mandate-fork-contract-fixtures",
+  "private": true,
+  "version": "0.1.0",
+  "devDependencies": {
+    "@safe-global/safe-contracts": "1.4.1-2",
+    "@safe-global/safe-deployments": "1.37.68"
+  }
+}

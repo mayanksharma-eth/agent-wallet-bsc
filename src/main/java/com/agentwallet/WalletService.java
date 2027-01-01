@@ -96,9 +96,20 @@ public class WalletService {
     private final SecureRandom random = new SecureRandom();
     // ponytail: drafts live in memory and die with the app; each expires 5 minutes after it is drafted anyway
     private final Map<String, SwapDraft> drafts = new ConcurrentHashMap<>();
-    // ponytail: one small entry per wallet that ever signed, never pruned; fine for a demo that restarts
-    private final Map<String, Object> locks = new ConcurrentHashMap<>();
-    Object walletLock(String address) {return locks.computeIfAbsent(address.toLowerCase(java.util.Locale.ROOT),k->new Object());}
+    private final Object[] locks=java.util.stream.IntStream.range(0,256).mapToObj(i->new Object()).toArray();
+    private DeveloperCoordination coordination;
+    @org.springframework.beans.factory.annotation.Autowired
+    void coordination(DeveloperCoordination coordination) {this.coordination=coordination;}
+    Object walletLock(String address) {return locks[(address.toLowerCase(java.util.Locale.ROOT).hashCode()&0x7fffffff)%locks.length];}
+    <T> T coordinated(String address,String operation,java.util.function.Supplier<T> work) {
+        return coordinated(address,operation,false,work);
+    }
+    <T> T coordinated(String address,String operation,boolean cancellation,java.util.function.Supplier<T> work) {
+        synchronized(walletLock(address)) {
+            java.util.function.Supplier<T> checked=()->{if(developerStore!=null&&!cancellation)developerStore.walletReady(address,operation);return work.get();};
+            return coordination==null?checked.get():coordination.locked("wallet",address.toLowerCase(java.util.Locale.ROOT),checked);
+        }
+    }
     private final Map<String, Snapshot> snapshots = new ConcurrentHashMap<>();
 
     public WalletService(WalletProperties props, Chain chain, Dexes dexes, IntentSigner signer,
@@ -299,15 +310,48 @@ public class WalletService {
         return execute(intent, signature, wallet, true);
     }
 
+    record SafePlan(List<SafeContracts.Call> calls,List<String> providers,BigInteger quotedOut) {}
+    /** Fixed full-fill calls only; Safe owners sign this batch and the Safe contract executes it. */
+    SafePlan safePlan(SwapIntent intent,String safe,WalletProperties.Policy bound,DeveloperConstraints constraints,SafeContracts contracts) {
+        if(intent.allowPartialFill())throw new IllegalArgumentException("Safe batches require atomic full fills.");
+        var calls=new ArrayList<SafeContracts.Call>();var providers=new ArrayList<String>();var routers=new ArrayList<String>();
+        Plan plan=null;boolean wrap=SwapIntent.NATIVE.equalsIgnoreCase(intent.tokenIn());BigInteger quoted;
+        if(wrap) {
+            if(!intent.tokenOut().equalsIgnoreCase(require("WBNB").address()))throw new IllegalArgumentException("Native input only supports WBNB wrapping.");
+            quoted=intent.amountIn();providers.add("WBNB.deposit");
+        } else {
+            var selected=Solver.winner(solver(require(intent.tokenIn()),require(intent.tokenOut()),intent.amountIn(),constraints).bids(routing(),null));
+            if(selected.isEmpty())throw new DeveloperApiException(409,"NO_ROUTE","No permitted full-fill route is available.");
+            plan=selected.get();quoted=plan.amountOut();routers.addAll(totals(plan).keySet());
+            providers.addAll(plan.legs().stream().map(leg->leg.route().dex().name()).distinct().toList());
+        }
+        var reasons=new ArrayList<>(policy.check(intent,quoted,DeveloperStore.now(),store.nonceUsed(intent.nonce())));
+        reasons.addAll(policy.check(bound,intent,quoted,DeveloperStore.now(),store.nonceUsed(intent.nonce())));
+        reasons.addAll(constraints.check(props,intent.tokenIn(),intent.tokenOut(),intent.amountIn()));
+        if(constraints.allowedProtocols()!=null&&providers.stream().anyMatch(p->!constraints.allowedProtocols().contains(p)))reasons.add("The Safe batch uses a provider outside this policy.");
+        if(quoted.compareTo(intent.minAmountOut())<0)reasons.add("The current full-fill quote is below the signed minimum.");
+        if(!reasons.isEmpty())throw new DeveloperApiException(409,"POLICY_REJECTED",String.join("; ",reasons));
+        calls.add(new SafeContracts.Call(contracts.checkpoint(),"0",contracts.begin(intent,routers),"Start exact-input/output and deadline checkpoint"));
+        if(wrap)calls.add(new SafeContracts.Call(intent.tokenOut(),intent.amountIn().toString(),DEPOSIT,"Wrap native BNB into WBNB"));
+        else {
+            for(var entry:totals(plan).entrySet()) {
+                calls.add(new SafeContracts.Call(intent.tokenIn(),"0",approve(entry.getKey(),BigInteger.ZERO),"Reset existing router allowance"));
+                calls.add(new SafeContracts.Call(intent.tokenIn(),"0",approve(entry.getKey(),entry.getValue()),"Approve only this batch's exact router input"));
+            }
+            for(var leg:plan.legs())calls.add(new SafeContracts.Call(leg.route().router(),"0",dexes.swapCalldata(leg.route(),intent.tokenIn(),intent.tokenOut(),leg.amountIn(),legMin(intent,plan,leg,false),intent.deadline(),safe),"Swap to the Safe with the signed minimum and deadline"));
+            for(String router:routers)calls.add(new SafeContracts.Call(intent.tokenIn(),"0",approve(router,BigInteger.ZERO),"Clear remaining router allowance"));
+        }
+        calls.add(new SafeContracts.Call(contracts.checkpoint(),"0",contracts.finish(routers),"Assert exact input, minimum output and zero remaining allowances"));
+        return new SafePlan(List.copyOf(calls),List.copyOf(providers),quoted);
+    }
+
     private Trade execute(SwapIntent intent, String signature, String wallet, boolean developerAdmission) {
         if (wallet != null && !wallet.equalsIgnoreCase(chain.wallet())
                 && wallet.equalsIgnoreCase(org.web3j.crypto.Credentials.create(props.orders().solverKey()).getAddress()))
             throw new IllegalArgumentException("The server solver wallet is unavailable for visitor execution.");
         Chain me = account(wallet);
         // one swap at a time per wallet: they share its transaction nonces and allowances
-        synchronized (walletLock(me.wallet())) {
-            return execute(intent, signature, me, developerAdmission);
-        }
+        return coordinated(me.wallet(),intent.nonce().toString(),()->execute(intent,signature,me,developerAdmission));
     }
 
     private Trade execute(SwapIntent intent, String signature, Chain me, boolean developerAdmission) {

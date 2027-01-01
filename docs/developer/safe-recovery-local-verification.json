@@ -1,0 +1,13 @@
+{
+  "testedAt": "2027-01-01T14:27:34Z",
+  "environment": "isolated two-JVM shared-H2 private BSC fork",
+  "fixture": "After real Safe settlement, local SQL terminal state was set UNKNOWN and reservation HELD; canonical chain receipts and terms were preserved.",
+  "resourceId": "20513501596320451223002055368192084677417456792434920359938544576360660280526",
+  "transactionHash": "0x0a5cd5e7adf2c3756ec0b8fd5fab78888c73ef36956669d59a11b9c129aad84c",
+  "reconciledStatus": "FILLED",
+  "reservation": "COMMITTED",
+  "reconciliationSentNoTransaction": true,
+  "bothAppProcessesRestarted": true,
+  "receiptAndReservationPersisted": true,
+  "restartSentNoTransaction": true
+}

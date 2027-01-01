@@ -35,15 +35,18 @@ public class DeveloperApiFilter extends OncePerRequestFilter {
     static final String PRINCIPAL = "mandate.principal";
     static final String REQUEST_ID = "mandate.requestId";
     private static final Logger log = LoggerFactory.getLogger(DeveloperApiFilter.class);
-    static final Set<String> GUEST_SCOPES = Set.of("policies:read", "policies:evaluate", "intents:read", "intents:write", "intents:simulate", "intents:authorize", "intents:execute", "executions:read", "sandbox:fund", "orders:read", "orders:write", "orders:authorize", "orders:execute", "orders:cancel");
+    static final Set<String> GUEST_SCOPES = Set.of("policies:read", "policies:evaluate", "intents:read", "intents:write", "intents:simulate", "intents:authorize", "intents:execute", "executions:read", "executions:reconcile", "mcp:use", "sandbox:fund", "orders:read", "orders:write", "orders:authorize", "orders:execute", "orders:cancel", "safe:read", "safe:write", "safe:authorize", "safe:execute", "safe:cancel");
     static final Set<String> APPLICATION_SCOPES = Set.of("policies:read", "policies:write", "policies:evaluate", "intents:read",
-            "intents:write", "intents:simulate", "intents:authorize", "intents:execute", "executions:read", "orders:read", "orders:write", "orders:authorize", "orders:execute", "orders:cancel");
+            "intents:write", "intents:simulate", "intents:authorize", "intents:execute", "executions:read", "executions:reconcile", "mcp:use", "orders:read", "orders:write", "orders:authorize", "orders:execute", "orders:cancel", "safe:read", "safe:write", "safe:authorize", "safe:execute", "safe:cancel");
     private static final Set<String> VALID_SCOPES = java.util.stream.Stream.concat(APPLICATION_SCOPES.stream(),java.util.stream.Stream.of("keys:manage","sandbox:fund")).collect(java.util.stream.Collectors.toUnmodifiableSet());
     private final List<ApiKey> keys;
     private final Set<String> origins;
     private final DeveloperStore store;
     private final ObjectMapper json;
     private DeveloperTelemetry telemetry;
+    private DeveloperCoordination coordination;
+    @org.springframework.beans.factory.annotation.Autowired
+    void coordination(DeveloperCoordination coordination) {this.coordination=coordination;}
     @org.springframework.beans.factory.annotation.Autowired
     void telemetry(DeveloperTelemetry telemetry) { this.telemetry=telemetry; }
     private final PerMinuteLimit anonymous = new PerMinuteLimit(20), authenticated = new PerMinuteLimit(120), guests = new PerMinuteLimit(30);
@@ -85,15 +88,13 @@ public class DeveloperApiFilter extends OncePerRequestFilter {
         try {
             String origin = request.getHeader("Origin");
             if (origin != null) {
-                String ownOrigin = request.getScheme() + "://" + request.getServerName()
-                        + ((request.getServerPort() == 80 || request.getServerPort() == 443) ? "" : ":" + request.getServerPort());
-                if (!origins.contains(origin) && !origin.equals(ownOrigin)) throw new DeveloperApiException(403, "ORIGIN_DENIED", "Origin is not allowed.");
+                if (!origins.contains(origin)) throw new DeveloperApiException(403, "ORIGIN_DENIED", "Origin is not allowed.");
                 response.setHeader("Access-Control-Allow-Origin", origin);
                 response.setHeader("Vary", "Origin");
                 response.setHeader("Access-Control-Expose-Headers", "X-Request-ID, Retry-After");
                 if ("OPTIONS".equals(request.getMethod())) {
                     response.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS");
-                    response.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key");
+                response.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, MCP-Protocol-Version");
                     response.setHeader("Access-Control-Max-Age", "600");
                     response.setStatus(204); return;
                 }
@@ -118,9 +119,11 @@ public class DeveloperApiFilter extends OncePerRequestFilter {
                 }
                 request.setAttribute(PRINCIPAL, principal);
             }
-            boolean allowed = principal == null ? anonymous.allow(request.getRemoteAddr(), System.currentTimeMillis())
-                    : authenticated.allow(principal.tenant(), System.currentTimeMillis());
-            if (principal != null && principal.sessionId() != null) allowed = allowed && guests.allow(request.getRemoteAddr(), System.currentTimeMillis());
+            long now=System.currentTimeMillis();
+            boolean allowed = coordination==null
+                    ? (principal==null?anonymous.allow(request.getRemoteAddr(),now):authenticated.allow(principal.tenant(),now))
+                    : coordination.rate(principal==null?"anonymous":"tenant",principal==null?request.getRemoteAddr():principal.tenant(),principal==null?20:120,now);
+            if (principal != null && principal.sessionId() != null) allowed = allowed && (coordination==null?guests.allow(request.getRemoteAddr(),now):coordination.rate("guest-address",request.getRemoteAddr(),30,now));
             if (!allowed) { response.setHeader("Retry-After", "60"); throw new DeveloperApiException(429, "RATE_LIMITED", "Request limit reached; try again later."); }
             byte[] body = request.getInputStream().readNBytes(65_537);
             if (body.length > 65_536) throw new DeveloperApiException(413, "REQUEST_TOO_LARGE", "Maximum request size is 64 KiB.");

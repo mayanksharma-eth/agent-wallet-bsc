@@ -145,7 +145,7 @@ class DeveloperOrders {
     private static class OperationFailure extends RuntimeException {OperationFailure(Exception e){super(e);}}
     Map<String,Object> activate(String tenant,long id) {
         fork();var initial=rows.get(tenant,id);
-        synchronized(wallet.walletLock(initial.order().signer())) {
+        return wallet.coordinated(initial.order().signer(),"order:"+initial.id(),()->{
             var row=rows.get(tenant,id);
             if(!row.status().equals("AUTHORIZED")) throw new DeveloperApiException(409,"ORDER_STATE","Authorize the order before activation; activated/uncertain orders cannot be resubmitted.");
             var p=active(row);checks(tenant,p,row.order(),null);verify(row,row.resource().signature());
@@ -158,7 +158,7 @@ class DeveloperOrders {
                 developer.settleReservation(budget(row),"UNKNOWN",()->rows.move(row,List.of("APPROVING"),"UNKNOWN",null,null,"Activation outcome is unknown; inspect evidence and do not resubmit.",false));
             }
             return view(rows.get(tenant,id));
-        }
+        });
     }
     private void terminal(DeveloperOrderStore.Row row,String status,String message) {
         Runnable transition=()->rows.move(row,List.of("DRAFT","AUTHORIZED","OPEN"),status,null,null,message,true);
@@ -180,7 +180,7 @@ class DeveloperOrders {
     }
     Map<String,Object> cancel(String tenant,long id,String challengeId,String signature) {
         fork();var initial=rows.get(tenant,id);
-        synchronized(wallet.walletLock(initial.order().signer())) {
+        return wallet.coordinated(initial.order().signer(),"order:"+initial.id(),true,()->{
             var row=rows.get(tenant,id);
             if(Set.of("DRAFT","AUTHORIZED").contains(row.status()) && challengeId==null && signature==null) {
                 terminal(row,"CANCELLED","Discarded before activation. No on-chain nonce invalidation was broadcast.");return view(rows.get(tenant,id));
@@ -226,7 +226,7 @@ class DeveloperOrders {
             var current=rows.get(tenant,id);
             if(Set.of("CANCELLED","FILLED").contains(current.status())) cleanup(current);
             return view(rows.get(tenant,id));
-        }
+        });
     }
     private void cleanup(DeveloperOrderStore.Row row) {
         var evidence=new ExecutionEvidence(props.chainId(),snapshot->rows.observed(row,"cleanup",snapshot));
@@ -246,48 +246,49 @@ class DeveloperOrders {
         for(var row:rows.open()) {try {fill(row);}catch(Exception unavailable){rows.note(row,"Waiting for a verified trigger, policy and RPC dependencies; no automatic retry after submission.");}}
     }
     private void expire(DeveloperOrderStore.Row initial) {
-        synchronized(wallet.walletLock(initial.order().signer())) {
-            var row=rows.get(initial.tenant(),initial.id());if(!Set.of("DRAFT","AUTHORIZED","OPEN").contains(row.status())) return;
+        wallet.coordinated(initial.order().signer(),"order:"+initial.id(),()->{
+            var row=rows.get(initial.tenant(),initial.id());if(!Set.of("DRAFT","AUTHORIZED","OPEN").contains(row.status())) return null;
             if(row.status().equals("OPEN") && (row.forkBlock()!=chain.forkBlock() || !row.settlement().equalsIgnoreCase(original.settlement()))) {
-                terminal(row,"RESET","Fork or settlement changed; the prior reservation remains held for evidence review.");return;
+                terminal(row,"RESET","Fork or settlement changed; the prior reservation remains held for evidence review.");return null;
             }
             if(row.status().equals("OPEN") && original.nonceUsed(row.order())) {
                 var event=filledLog(row);
                 if(event.isPresent()) complete(row,event.get(),chain.receipt(event.get().getTransactionHash()).orElseThrow());
                 else developer.settleReservation(budget(row),"UNKNOWN",()->rows.move(row,List.of("OPEN"),"UNKNOWN",null,null,"Expired order nonce was consumed; settlement evidence is incomplete.",false));
-                return;
+                return null;
             }
             // Permit2 judges expiry by block time. A server-clock deadline alone cannot release a live signature's hold.
-            if(row.status().equals("OPEN") && chain.time()<=row.order().deadline()) return;
+            if(row.status().equals("OPEN") && chain.time()<=row.order().deadline()) return null;
             boolean admitted=row.status().equals("OPEN") && developer.reservation(row.tenant(),"order:"+row.id())!=null;
             terminal(row,"EXPIRED","Order expired without an admitted fill; its signature was discarded.");
             if(admitted) cleanup(rows.get(row.tenant(),row.id()));
-        }
+            return null;
+        });
     }
     private void fill(DeveloperOrderStore.Row initial) throws Exception {
-        synchronized(wallet.walletLock(initial.order().signer())) {
-            var row=rows.get(initial.tenant(),initial.id());if(!row.status().equals("OPEN")) return;
-            if(row.forkBlock()!=chain.forkBlock() || !row.settlement().equalsIgnoreCase(original.settlement())) {terminal(row,"RESET","The private fork or settlement changed. Create a fresh order; prior reservations remain held for evidence review.");return;}
+        wallet.coordinated(initial.order().signer(),"order:"+initial.id(),()->{
+            var row=rows.get(initial.tenant(),initial.id());if(!row.status().equals("OPEN")) return null;
+            if(row.forkBlock()!=chain.forkBlock() || !row.settlement().equalsIgnoreCase(original.settlement())) {terminal(row,"RESET","The private fork or settlement changed. Create a fresh order; prior reservations remain held for evidence review.");return null;}
             DeveloperStore.PolicyView p;
             try {p=active(row);}catch(DeveloperApiException changed) {
                 if("ORDER_EXPIRED".equals(changed.code)) expire(row);
                 else rows.note(row,"Order is suspended: "+changed.getMessage()+" Cancel with a wallet signature to release its reservation.");
-                return;
+                return null;
             }
             if(original.nonceUsed(row.order())) {
                 var event=filledLog(row);
                 if(event.isPresent()) complete(row,event.get(),chain.receipt(event.get().getTransactionHash()).orElseThrow());
                 else developer.settleReservation(budget(row),"UNKNOWN",()->rows.move(row,List.of("OPEN"),"UNKNOWN",null,null,"Permit2 nonce was consumed, but complete settlement evidence is unavailable.",false));
-                return;
+                return null;
             }
-            if(!original.triggered(row.order()).met()) return;
+            if(!original.triggered(row.order()).met()) return null;
             var limits=developer.constraints(row.tenant(),row.policyId());
             var routes=dexes.routes().stream().filter(r->limits.allowedProtocols()==null || limits.allowedProtocols().contains(r.dex().name())).toList();
             var o=row.order();var engine=new Solver(routes,o.amountIn(),(route,amount)->dexes.quote(route,o.tokenIn(),o.tokenOut(),amount));
             var plan=Solver.winner(engine.bids(policy.policy().routing(),null));
-            if(plan.isEmpty() || plan.get().amountOut().compareTo(o.minAmountOut())<0) {rows.note(row,"Trigger met, but no permitted route currently pays the signed minimum.");return;}
+            if(plan.isEmpty() || plan.get().amountOut().compareTo(o.minAmountOut())<0) {rows.note(row,"Trigger met, but no permitted route currently pays the signed minimum.");return null;}
             try {checks(row.tenant(),p,o,plan.get().amountOut());verify(row,row.resource().signature());}
-            catch(DeveloperApiException rejected) {rows.note(row,"Policy blocks this fill: "+rejected.getMessage());return;}
+            catch(DeveloperApiException rejected) {rows.note(row,"Policy blocks this fill: "+rejected.getMessage());return null;}
             var valuation=quote(row);
             developer.refreshReservation(budget(row),valuation,()->rows.move(row,List.of("OPEN"),"EXECUTING",null,null,"Execution admitted once; settlement pending.",false));
             var evidence=new ExecutionEvidence(props.chainId(),snapshot->rows.observed(row,"fill",snapshot));
@@ -297,13 +298,20 @@ class DeveloperOrders {
             } catch(Exception e) {
                 developer.settleReservation(budget(row),"UNKNOWN",()->rows.move(row,List.of("EXECUTING"),"UNKNOWN",null,null,"Settlement outcome is unknown; inspect evidence and do not resubmit.",false));
             }
-        }
+            return null;
+        });
     }
     private boolean filledFor(DeveloperOrderStore.Row row,Log log) {
         return log.getAddress()!=null && log.getAddress().equalsIgnoreCase(row.settlement()) && log.getTopics().size()==4 && log.getTopics().getFirst().equalsIgnoreCase(Orders.FILLED_TOPIC)
                 && Numeric.toBigInt(log.getTopics().get(1)).equals(Numeric.toBigInt(row.order().signer())) && Numeric.toBigInt(log.getTopics().get(2)).equals(row.order().nonce());
     }
     private void complete(DeveloperOrderStore.Row row,Log log,TransactionReceipt receipt) {
+        complete(row,log,receipt,true);
+    }
+    void reconcileFill(DeveloperOrderStore.Row row,Log log,TransactionReceipt receipt) {
+        complete(row,log,receipt,false);
+    }
+    private void complete(DeveloperOrderStore.Row row,Log log,TransactionReceipt receipt,boolean reduceAllowance) {
         if(!filledFor(row,log) || !receipt.isStatusOK() || receipt.getBlockHash()==null || !receipt.getBlockHash().equalsIgnoreCase(log.getBlockHash())) throw new DeveloperApiException(502,"SETTLEMENT_UNKNOWN","Complete matching fill evidence is unavailable.");
         String data=Numeric.cleanHexPrefix(log.getData());if(data.length()!=128) throw new IllegalStateException("Unexpected Filled event data.");
         BigInteger input=Numeric.toBigInt(data.substring(0,64)),output=Numeric.toBigInt(data.substring(64,128));
@@ -316,6 +324,6 @@ class DeveloperOrders {
         }
         var evidence=new ExecutionEvidence(props.chainId(),snapshot->rows.observed(row,"fill",snapshot),prior);evidence.mined(receipt);
         developer.settleReservation(budget(row),"FILLED",()->rows.move(row,List.of("OPEN","EXECUTING","UNKNOWN","CANCELLING"),"FILLED",receipt.getTransactionHash(),props.token(row.order().tokenOut()).format(output),"Confirmed Filled event for the exact signed order.",true));
-        cleanup(rows.get(row.tenant(),row.id()));
+        if(reduceAllowance)cleanup(rows.get(row.tenant(),row.id()));
     }
 }

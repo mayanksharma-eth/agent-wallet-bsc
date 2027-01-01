@@ -49,6 +49,24 @@ public class DeveloperStore {
         db.sql("SELECT id FROM developer_policies WHERE tenant=? AND id=? FOR UPDATE").params(tenant,id)
                 .query(String.class).optional().orElseThrow(DeveloperApiException::notFound);
     }
+    <T> T capacity(String name,Supplier<T> work) {
+        return transaction.execute(tx->{db.sql("SELECT name FROM developer_resource_locks WHERE name=? FOR UPDATE").param(name).query(String.class).single();return work.get();});
+    }
+    void preserveFundingAdmission(String wallet,long fork,String session) {
+        String subject=hash(wallet.toLowerCase(java.util.Locale.ROOT)+":"+fork),digest=hash(session);
+        if(db.sql("SELECT COUNT(*) FROM developer_funding_admissions WHERE subject_hash=? OR session_hash=?").params(subject,digest).query(Integer.class).single()==0)
+            db.sql("INSERT INTO developer_funding_admissions(subject_hash,session_hash) VALUES(?,?)").params(subject,digest).update();
+    }
+    void admitFunding(String session,String wallet,long fork) {
+        capacity("funding-capacity",()->{
+            String subject=hash(wallet.toLowerCase(java.util.Locale.ROOT)+":"+fork),digest=hash(session);
+            if(db.sql("SELECT COUNT(*) FROM sandbox_funding WHERE session_id=? OR (wallet=? AND fork_block=?)").params(session,wallet,fork).query(Integer.class).single()>0
+                    ||db.sql("SELECT COUNT(*) FROM developer_funding_admissions WHERE subject_hash=? OR session_hash=?").params(subject,digest).query(Integer.class).single()>0)
+                throw new DeveloperApiException(409,"ALREADY_FUNDED","This session or wallet already requested funding on this fork. Inspect its balances.");
+            preserveFundingAdmission(wallet,fork,session);
+            db.sql("INSERT INTO sandbox_funding(session_id,wallet,fork_block,status,created_at) VALUES(?,?,?,'PENDING',?)").params(session,wallet,fork,now()).update();return null;
+        });
+    }
     DeveloperConstraints constraints(String tenant,String id) {
         return db.sql("SELECT constraints FROM developer_policies WHERE tenant=? AND id=?").params(tenant,id)
                 .query((r,n)->decode(r.getString(1),DeveloperConstraints.class)).optional().orElseThrow(DeveloperApiException::notFound);
@@ -150,6 +168,7 @@ public class DeveloperStore {
     }
     synchronized Handoff createSession(Policy configuration,DeveloperConstraints constraints,Map<String,String> rawCaps) {
         return transaction.execute(tx->{
+        db.sql("SELECT name FROM developer_resource_locks WHERE name='sessions-capacity' FOR UPDATE").query(String.class).single();
         if (db.sql("SELECT count(*) FROM sandbox_sessions WHERE expires>?").param(now()).query(Integer.class).single() >= 10000)
             throw new DeveloperApiException(503,"SANDBOX_CAPACITY","Sandbox session capacity reached; try again later.");
         String id = id(), tenant = "sandbox:" + id, reference = secret();
@@ -187,6 +206,29 @@ public class DeveloperStore {
         db.sql("INSERT INTO developer_intents(id,tenant,policy_id,policy_version,wallet,body,status,created_at) VALUES(?,?,?,?,?,?,'DRAFT',?)")
                 .params(draft.id(), tenant, p.id(), p.version(), draft.wallet(), encode(draft), now()).update();
     }
+    void normalIntent(IntentRow row) {
+        String kind=db.sql("SELECT wallet_kind FROM developer_intents WHERE tenant=? AND id=?").params(row.tenant(),row.id()).query(String.class).single();
+        if(!"eoa".equals(kind))throw new DeveloperApiException(409,"SAFE_ENDPOINT_REQUIRED","Use the owner-authorized Safe transaction lifecycle for this resource.");
+    }
+    void insertSafeIntent(String tenant,PolicyView policy,SwapDraft draft,long fork,String envelope,String hash,long block) {
+        transaction.executeWithoutResult(tx->{
+            insertIntent(tenant,policy,draft);bindFork(tenant,draft.id(),fork);
+            db.sql("UPDATE developer_intents SET wallet_kind='safe' WHERE id=? AND tenant=?").params(draft.id(),tenant).update();
+            db.sql("INSERT INTO developer_safe_intents(intent_id,tenant,envelope,safe_tx_hash,created_block) VALUES(?,?,?,?,?)")
+                    .params(draft.id(),tenant,envelope,hash,block).update();
+        });
+    }
+    void bindFork(String tenant,String id,long fork) {
+        if(fork<=0)throw new DeveloperApiException(503,"FORK_REQUIRED","A verifiable private fork is required.");
+        if(db.sql("UPDATE developer_intents SET fork_block=? WHERE tenant=? AND id=? AND fork_block=0 AND status='DRAFT'")
+                .params(fork,tenant,id).update()!=1)throw new DeveloperApiException(409,"FORK_BINDING","Intent fork binding already exists or its state changed.");
+    }
+    long intentFork(String tenant,String id) {
+        return db.sql("SELECT fork_block FROM developer_intents WHERE tenant=? AND id=?").params(tenant,id).query(Long.class).optional().orElseThrow(DeveloperApiException::notFound);
+    }
+    void sameFork(String tenant,String id,long fork) {
+        if(fork<=0 || intentFork(tenant,id)!=fork)throw new DeveloperApiException(409,"FORK_CHANGED","The intent belongs to an earlier or unverified fork; create a new draft.");
+    }
     private IntentRow row(java.sql.ResultSet r) throws java.sql.SQLException {
         return new IntentRow(r.getString("id"), r.getString("tenant"), r.getString("policy_id"), r.getInt("policy_version"),
                 r.getString("wallet"), decode(r.getString("body"), SwapDraft.class), r.getString("status"),
@@ -194,11 +236,23 @@ public class DeveloperStore {
     }
     IntentRow intent(String tenant, String id) {
         return db.sql("SELECT * FROM developer_intents WHERE tenant=? AND id=?").params(tenant, id)
-                .query((r,n) -> row(r)).optional().orElseThrow(DeveloperApiException::notFound);
+                .query((r,n) -> row(r)).optional().orElseThrow(()->missingResource(tenant,"intent",id));
+    }
+    DeveloperApiException missingResource(String tenant,String kind,String id) {
+        if(db.sql("SELECT COUNT(*) FROM developer_resource_tombstones WHERE tenant=? AND resource_kind=? AND resource_id=?").params(tenant,kind,id).query(Integer.class).single()>0)
+            return new DeveloperApiException(410,"RESOURCE_EXPIRED","The retained resource payload expired; its replay fence remains active.");
+        return DeveloperApiException.notFound();
     }
     List<IntentRow> executions(String tenant, long offset, int limit) {
-        return db.sql("SELECT * FROM developer_intents WHERE tenant=? AND status IN ('EXECUTING','FILLED','PARTIAL','BLOCKED','FAILED','UNKNOWN') ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?")
+        return db.sql("SELECT * FROM developer_intents WHERE tenant=? AND wallet_kind='eoa' AND status IN ('EXECUTING','FILLED','PARTIAL','BLOCKED','FAILED','UNKNOWN') ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?")
                 .params(tenant, limit, offset).query((r,n) -> row(r)).list();
+    }
+    void walletReady(String wallet,String operation) {
+        int pending=db.sql("SELECT COUNT(*) FROM developer_intents WHERE LOWER(wallet)=? AND id<>? AND status IN ('EXECUTING','CANCELLING','UNKNOWN')")
+                .params(wallet.toLowerCase(java.util.Locale.ROOT),operation).query(Integer.class).single();
+        int orders=db.sql("SELECT COUNT(*) FROM orders WHERE execution_context='developer' AND LOWER(signer)=? AND CONCAT('order:',id)<>? AND status IN ('APPROVING','EXECUTING','CANCELLING','UNKNOWN')")
+                .params(wallet.toLowerCase(java.util.Locale.ROOT),operation).query(Integer.class).single();
+        if(pending+orders>0)throw new DeveloperApiException(409,"WALLET_UNRESOLVED","This wallet has an unresolved operation. Reconcile its evidence before admitting another execution.");
     }
     void simulated(IntentRow row, Object simulation) {
         int changed = db.sql("UPDATE developer_intents SET simulation=? WHERE tenant=? AND id=? AND status IN ('DRAFT','AUTHORIZED')")
@@ -239,8 +293,8 @@ public class DeveloperStore {
     void start(IntentRow row) {start(row,null);}
     void start(IntentRow row,UsdValuation.Quote valuation) {
         reserve(budget(row),valuation,()->{
-            int changed=db.sql("UPDATE developer_intents SET status='EXECUTING' WHERE tenant=? AND id=? AND status='AUTHORIZED' AND signature IS NOT NULL")
-                    .params(row.tenant(),row.id()).update();
+            int changed=db.sql("UPDATE developer_intents SET status='EXECUTING',execution_started_at=? WHERE tenant=? AND id=? AND status='AUTHORIZED' AND signature IS NOT NULL")
+                    .params(now(),row.tenant(),row.id()).update();
             if(changed==0) throw new DeveloperApiException(409,"EXECUTION_STARTED","Execution already started or requires a wallet signature. Retrieve its status; do not resubmit.");
         });
     }
@@ -256,10 +310,41 @@ public class DeveloperStore {
     }
     void finish(IntentRow row,String status,Object execution) {
         settleReservation(budget(row),status,()->{
-            if(db.sql("UPDATE developer_intents SET status=?,execution=?,signature=NULL WHERE tenant=? AND id=? AND status='EXECUTING'")
-                    .params(status,encode(execution),row.tenant(),row.id()).update()!=1)
+            if(db.sql("UPDATE developer_intents SET status=?,execution=?,signature=NULL,completed_at=? WHERE tenant=? AND id=? AND status='EXECUTING'")
+                    .params(status,encode(execution),now(),row.tenant(),row.id()).update()!=1)
                 throw new DeveloperApiException(409,"EXECUTION_STATE","Execution already reached another state; retrieve its status.");
         });
+    }
+    void reconciled(IntentRow row,Store.Trade trade,ExecutionEvidence.Snapshot evidence) {
+        settleReservation(budget(row),"FILLED",()->{
+            var execution=Map.of("recordType","application","chainId",31337,"settlementStatus","FILLED","trade",trade,"chainEvidence",evidence,"reconciled",true);
+            if(db.sql("UPDATE developer_intents SET status='FILLED',signature=NULL,execution=?,completed_at=? WHERE tenant=? AND id=? AND status IN ('UNKNOWN','EXECUTING')")
+                    .params(encode(execution),now(),row.tenant(),row.id()).update()!=1)throw new DeveloperApiException(409,"EXECUTION_STATE","Execution state changed during reconciliation.");
+        });
+    }
+    void safeTransition(IntentRow row,List<String> from,String status,Object execution,boolean terminal) {
+        if(db.sql("UPDATE developer_intents SET status=:status,execution=COALESCE(:execution,execution),signature=CASE WHEN :clear THEN NULL ELSE signature END,completed_at=CASE WHEN :terminal THEN :now ELSE completed_at END WHERE tenant=:tenant AND id=:id AND wallet_kind='safe' AND status IN (:from)")
+                .param("status",status).param("execution",execution==null?null:encode(execution)).param("clear",terminal||"UNKNOWN".equals(status)).param("terminal",terminal).param("now",now())
+                .param("tenant",row.tenant()).param("id",row.id()).param("from",from).update()!=1)
+            throw new DeveloperApiException(409,"EXECUTION_STATE","Safe execution state changed; retrieve its status.");
+    }
+    void safeFinish(IntentRow row,String status,Object execution) {
+        settleReservation(budget(row),status,()->{
+            if(db.sql("UPDATE developer_intents SET status=?,execution=?,signature=NULL,completed_at=? WHERE tenant=? AND id=? AND wallet_kind='safe' AND status IN ('DRAFT','AUTHORIZED','EXECUTING','CANCELLING','UNKNOWN')")
+                    .params(status,encode(execution),now(),row.tenant(),row.id()).update()!=1)throw new DeveloperApiException(409,"EXECUTION_STATE","Safe execution state changed; retrieve its status.");
+        });
+    }
+    void reconciliation(String tenant,String id,String outcome,String detail) {
+        db.sql("MERGE INTO developer_reconciliation(tenant,resource_id,checked_at,outcome,detail) KEY(tenant,resource_id) VALUES(?,?,?,?,?)")
+                .params(tenant,id,now(),outcome,detail).update();
+    }
+    void jobStatus(String job,boolean successful,int processed) {
+        db.sql("MERGE INTO developer_job_status(job,completed_at,successful,processed) KEY(job) VALUES(?,?,?,?)")
+                .params(job,now(),successful,processed).update();
+    }
+    Map<String,Object> reconciliation(String tenant,String id) {
+        return db.sql("SELECT checked_at,outcome,detail FROM developer_reconciliation WHERE tenant=? AND resource_id=?").params(tenant,id)
+                .query((r,n)->Map.<String,Object>of("checkedAt",r.getLong(1),"outcome",r.getString(2),"detail",r.getString(3))).optional().orElse(Map.of("outcome","NOT_CHECKED"));
     }
     void observedEvidence(IntentRow row, ExecutionEvidence.Snapshot evidence) {
         var execution = Map.of("recordType", "application", "chainId", evidence.chainId(),
@@ -275,8 +360,8 @@ public class DeveloperStore {
         return p;
     }
     boolean developerIntent(String id) {
-        return db.sql("SELECT count(*) FROM developer_intents WHERE id=?").param(id)
-                .query(Integer.class).single() != 0;
+        return db.sql("SELECT count(*) FROM developer_intents WHERE id=?").param(id).query(Integer.class).single()!=0
+                ||db.sql("SELECT count(*) FROM developer_resource_tombstones WHERE resource_kind='intent' AND resource_id=?").param(id).query(Integer.class).single()!=0;
     }
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 60000)
     public void expireSessions() {
@@ -284,7 +369,7 @@ public class DeveloperStore {
         db.sql("DELETE FROM developer_keys WHERE kind='session' AND expires<?").param(now()-3600).update();
         db.sql("UPDATE sandbox_funding SET status='UNKNOWN' WHERE status='PENDING' AND created_at<?").param(now()-600).update();
         db.sql("UPDATE developer_intents SET signature=NULL WHERE status IN ('DRAFT','AUTHORIZED') AND created_at<?").param(now()-600).update();
-        db.sql("DELETE FROM developer_policies WHERE tenant IN (SELECT CONCAT('sandbox:',id) FROM sandbox_sessions WHERE expires<=?) AND id NOT IN (SELECT policy_id FROM developer_spending)").param(now()).update();
+        db.sql("DELETE FROM developer_policies WHERE tenant IN (SELECT CONCAT('sandbox:',id) FROM sandbox_sessions WHERE expires<=?) AND id NOT IN (SELECT policy_id FROM developer_spending) AND id NOT IN (SELECT policy_id FROM developer_intents) AND id NOT IN (SELECT policy_id FROM developer_orders)").param(now()).update();
         db.sql("DELETE FROM sandbox_sessions WHERE expires<=?").param(now()).update();
     }
     record PolicyBinding(Policy configuration,DeveloperConstraints constraints) {}
@@ -298,8 +383,9 @@ public class DeveloperStore {
     PolicyBinding executionBinding(SwapIntent intent,String wallet,boolean developerAdmission) {
         var record=db.sql("SELECT * FROM developer_intents WHERE id=?").param(intent.nonce().toString())
                 .query((r,n)->row(r)).optional();
-        if(record.isEmpty()) { if(developerAdmission) throw DeveloperApiException.notFound(); return null; }
+        if(record.isEmpty()) { if(developerAdmission||developerIntent(intent.nonce().toString())) throw DeveloperApiException.notFound(); return null; }
         var row=record.get();
+        normalIntent(row);
         if(!developerAdmission || !"EXECUTING".equals(row.status()) || !row.draft().intent().equals(intent) || !row.wallet().equalsIgnoreCase(wallet))
             throw new DeveloperApiException(409,"INTENT_BOUND","This intent must execute through its authenticated developer API lifecycle.");
         return activeBinding(row);
@@ -383,8 +469,9 @@ public class DeveloperStore {
             db.sql("INSERT INTO developer_idempotency(tenant,path,key_hash,request_hash,created_at) VALUES(?,?,?,?,?)")
                     .params(tenant, path, keyHash, requestHash, now()).update();
         } catch (DuplicateKeyException e) {
-            var previous = db.sql("SELECT request_hash,response FROM developer_idempotency WHERE tenant=? AND path=? AND key_hash=?")
-                    .params(tenant, path, keyHash).query((r,n) -> Map.of("hash", r.getString(1), "response", Optional.ofNullable(r.getString(2)))).single();
+            var previous = db.sql("SELECT request_hash,response,expired FROM developer_idempotency WHERE tenant=? AND path=? AND key_hash=?")
+                    .params(tenant, path, keyHash).query((r,n) -> Map.of("hash", r.getString(1), "response", Optional.ofNullable(r.getString(2)),"expired",r.getBoolean(3))).single();
+            if(Boolean.TRUE.equals(previous.get("expired")))throw new DeveloperApiException(410,"IDEMPOTENCY_EXPIRED","This request's retained response expired. Its key remains reserved and cannot create another operation.");
             if (!requestHash.equals(previous.get("hash"))) throw new DeveloperApiException(409, "IDEMPOTENCY_CONFLICT", "This key was already used with a different request.");
             @SuppressWarnings("unchecked") var response = (Optional<String>) previous.get("response");
             if (response.isEmpty()) throw new DeveloperApiException(409, "REQUEST_IN_PROGRESS", "The request is in progress or its outcome is unknown. Retrieve resource status before retrying.");

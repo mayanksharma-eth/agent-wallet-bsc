@@ -97,6 +97,9 @@ public class Chain {
     private final long chainId;
     private final String wallet;
     private final PollingTransactionReceiptProcessor receipts;
+    private DeveloperCoordination coordination;
+    @Autowired
+    void coordination(DeveloperCoordination coordination) {this.coordination=coordination;}
 
     @Autowired
     public Chain(HttpService rpc, Web3j web3j, Credentials credentials, WalletProperties props) {
@@ -123,7 +126,8 @@ public class Chain {
      * the address, so only a fork can run its transactions. Callers must first check that address's signature.
      */
     public Chain as(String address) {
-        return address.equalsIgnoreCase(wallet) ? this : new Chain(rpc, web3j, null, Keys.toChecksumAddress(address), chainId, web3j);
+        if(address.equalsIgnoreCase(wallet))return this;
+        var other=new Chain(rpc,web3j,null,Keys.toChecksumAddress(address),chainId,web3j);other.coordination=coordination;return other;
     }
 
     public String wallet() {
@@ -180,6 +184,18 @@ public class Chain {
 
     /** As {@link #send(String, String)}, with value wei of native BNB attached. */
     public TransactionReceipt send(String to, String data, BigInteger value) throws IOException, TransactionException {
+        if(coordination==null)return sendLocked(to,data,value);
+        try {
+            return coordination.locked("sender",chainId+":"+wallet.toLowerCase(java.util.Locale.ROOT),()->{
+                try {return sendLocked(to,data,value);}catch(IOException|TransactionException e){throw new SendFailure(e);}
+            });
+        } catch(SendFailure failure) {
+            if(failure.getCause() instanceof IOException e)throw e;
+            throw (TransactionException)failure.getCause();
+        }
+    }
+    private static class SendFailure extends RuntimeException {SendFailure(Exception cause){super(cause);}}
+    private TransactionReceipt sendLocked(String to,String data,BigInteger value) throws IOException,TransactionException {
         if (credentials == null) impersonate(value);
         Optional<String> revert = simulate(to, data, value);
         if (revert.isPresent()) throw new TransactionException("simulation reverted: " + revert.get());
@@ -273,7 +289,11 @@ public class Chain {
     /** Deployed bytecode at an address, "0x" for none. */
     public String code(String address) {
         try {
-            return web3j.ethGetCode(address, LATEST).send().getCode();
+            var response=web3j.ethGetCode(address, LATEST).send();
+            String code=response.getCode();
+            if(response.hasError()||code==null||!code.matches("0x(?:[0-9a-fA-F]{2})*"))
+                throw new IllegalStateException("Contract bytecode is unavailable.");
+            return code;
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

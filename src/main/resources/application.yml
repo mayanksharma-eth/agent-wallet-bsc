@@ -124,6 +124,14 @@ wallet:
 
 # Developer credentials are SHA-256 digests, never wallet keys. Empty = no external API access.
 mandate:
+  safe-enabled: ${MANDATE_SAFE_ENABLED:false}
+  tenant-mcp-enabled: ${MANDATE_TENANT_MCP_ENABLED:false}
+  legacy-mcp-enabled: ${MANDATE_LEGACY_MCP_ENABLED:false}
+  reconciliation-enabled: ${MANDATE_RECONCILIATION_ENABLED:false}
+  reconciliation-confirmations: ${MANDATE_RECONCILIATION_CONFIRMATIONS:1}
+  retention-enabled: ${MANDATE_RETENTION_ENABLED:false}
+  retention-days: ${MANDATE_RETENTION_DAYS:90}
+  operations-enabled: ${MANDATE_OPERATIONS_ENABLED:false}
   developer-orders-enabled: ${MANDATE_DEVELOPER_ORDERS_ENABLED:false}
   usd-rpc-url: ${MANDATE_USD_RPC_URL:}
   usd-feeds: ${MANDATE_USD_FEEDS:}

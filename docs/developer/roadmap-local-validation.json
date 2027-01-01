@@ -1,0 +1,48 @@
+{
+  "validatedAt": "2027-01-01",
+  "environment": "isolated private BSC fork 31337; two JVMs share loopback H2 TCP",
+  "javaTests": 136,
+  "contractTests": 7,
+  "sdk": {
+    "offlinePassed": 26,
+    "optionalSkipped": 2,
+    "types": "passed",
+    "freshPackageConsumer": "passed",
+    "publishedVersionUnchanged": "0.3.0"
+  },
+  "browserWalletTests": "passed; generated bundle unchanged",
+  "evidence": [
+    {
+      "file": "safe-local-verification.json",
+      "sha256": "affb96fc28c329b42549d817f4ffceeeba5a43eb15120238dc9f4d749b7a9047"
+    },
+    {
+      "file": "tenant-mcp-local-verification.json",
+      "sha256": "4bf648399a62fc2c8ce5ab813b631c392936439d945aac72bf1735de5d09fe9c"
+    },
+    {
+      "file": "safe-recovery-local-verification.json",
+      "sha256": "fef2274755e29ac76efbd39f48a820cbfb412acece7111e8a042a62742d024ed"
+    },
+    {
+      "file": "order-recovery-local-verification.json",
+      "sha256": "5baf203477702533991400996022b3119d75acfd319493103938f4ce32fbfcce"
+    },
+    {
+      "file": "eoa-recovery-local-verification.json",
+      "sha256": "393d72f5bda6d95b38a8e43d6c5f7e73259a823d67b166a7c8c712cf0ebd7940"
+    },
+    {
+      "file": "roadmap-orders-local-verification.json",
+      "sha256": "5b704c8d2400e3745ca391215e5ad691e315013597b810b8ee16db0432be7aeb"
+    }
+  ],
+  "publicDeployment": "pending",
+  "limitations": [
+    "No mainnet execution or independent audit",
+    "CoW adapter disabled: no verified private-fork orderbook/solver",
+    "Hosted Privy provisioning not included",
+    "Live database retention preserves replay fences and incomplete financial evidence; operator backups are independent",
+    "Shared H2 schema migration requires one migration owner before replicas join"
+  ]
+}

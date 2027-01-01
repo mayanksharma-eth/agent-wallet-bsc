@@ -13,7 +13,7 @@ See [ONBOARDING.md](ONBOARDING.md) for EOA ownership sign-in, scoped app-key
 creation/revocation and funded sandbox wallets. New guest funding is isolated
 from the shared demo wallet, and every financial intent still requires its own
 signature. The optional disposable browser key stays in page memory and is lost
-on reload. Source SDK 0.2 methods are separate from the verified npm 0.1 release.
+on reload. SDK 0.3 is published as `mandate-fund-sdk`; Safe/order lifecycles currently use HTTP or MCP.
 
 ## Five-minute quickstart
 
@@ -344,3 +344,10 @@ argument `{constraints}`; the registry's 0.1 release does not include these meth
 USD max-trade/daily limits, feed freshness, coverage, evidence and conservative
 revaluation are described in [USD_VALUATION.md](USD_VALUATION.md). USD limits use
 exact micro-USD and never assume a stablecoin peg.
+
+## Remaining infrastructure increment
+
+See [Safe / ERC-1271](SAFE.md), [tenant MCP](TENANT_MCP.md),
+[reconciliation / monitoring / retention / coordination](OPERATIONS.md), and
+[CoW chain assessment](COW_CHAIN_SUPPORT.md). Check actual feature flags in
+capabilities before use; local verification does not establish public rollout.

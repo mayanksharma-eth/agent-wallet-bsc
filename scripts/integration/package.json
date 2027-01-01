@@ -1,0 +1,10 @@
+{
+  "name": "mandate-roadmap-integration",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "devDependencies": {
+    "ethers": "6.18.0",
+    "@modelcontextprotocol/sdk": "1.32.3"
+  }
+}

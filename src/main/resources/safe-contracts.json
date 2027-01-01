@@ -1,0 +1,13 @@
+{
+  "safeVersion": "1.4.1",
+  "contractsPackage": "@safe-global/safe-contracts@1.4.1-2",
+  "deploymentsPackage": "@safe-global/safe-deployments@1.37.68",
+  "safeProxyRuntimeHash": "0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c",
+  "safeSingletonRuntimeHashes": [
+    "0x1fe2df852ba3299d6534ef416eefa406e56ced995bca886ab7a553e6d0c5e1c4",
+    "0xb1f926978a0f44a2c0ec8fe822418ae969bd8c3f18d61e5103100339894f81ff"
+  ],
+  "multiSendAddress": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
+  "multiSendRuntimeHash": "0xecd5bd14a08c5d2122379900b2f272bdf107a7e92423c10dd5fe3254386c9939",
+  "checkpointRuntimeHash": "0xafdfd1d0f1c495797774ae01b6885af71d10e57fdbfaa2e1b45c46a4a2451aee"
+}

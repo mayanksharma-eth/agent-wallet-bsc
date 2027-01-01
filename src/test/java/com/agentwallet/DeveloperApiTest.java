@@ -35,7 +35,7 @@ class DeveloperApiTest {
         new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(ds);
         manager=new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds); db=JdbcClient.create(ds); store=new DeveloperStore(db,json,manager); engine=new PolicyEngine(props());
         chain=mock(Chain.class,withSettings().mockMaker(org.mockito.MockMakers.SUBCLASS)); visitor=mock(Chain.class,withSettings().mockMaker(org.mockito.MockMakers.SUBCLASS));
-        when(chain.wallet()).thenReturn(ANVIL0); when(chain.as(anyString())).thenReturn(visitor); when(visitor.wallet()).thenReturn(VISITOR);
+        when(chain.forkBlock()).thenReturn(123L); when(chain.wallet()).thenReturn(ANVIL0); when(chain.as(anyString())).thenReturn(visitor); when(visitor.wallet()).thenReturn(VISITOR);
         when(visitor.simulate(anyString(),anyString(),any())).thenReturn(Optional.empty());
         when(visitor.dryRun(anyList(),anyList(),any(),anyString())).thenReturn(ONE);
         var signer=new IntentSigner(31337,Credentials.create(ANVIL0_KEY));

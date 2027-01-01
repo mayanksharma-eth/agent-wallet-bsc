@@ -92,21 +92,37 @@ profile, including mobile import, cancellation and actual signed fork settlement
   [public verification](orders-public-verification.json).
   SDK 0.2 is published and immutable; this order API currently uses HTTP.
 
-## Next dependent increments
+## Remaining roadmap implementation — 2027-01-01
 
-1. Wallet/provider adapters: ERC-1271/Safe authorization and externally supplied
-   EIP-1193/Privy providers. Check chain support before a CoW adapter; do not
-   pretend the current BSC fork provides an unsupported settlement protocol.
-2. Settlement reconciliation, operator/tenant observability, retention controls,
-   multi-process-safe persistence/rate limits and tenant-aware MCP access.
-3. Expand generated portal/SDK examples, conversion observations and complete
-   public/browser/mobile verification. Keep independent audit and mainnet
-   readiness distinct from software tests.
+The remaining increment is implemented in the isolated release worktree and is
+under release validation. It is not yet a claim of public deployment.
+
+- Safe/modern ERC-1271: pinned real Safe 1.4.1/SafeL2, actual owner signatures,
+  atomic full-fill checkpoint, permanent owner-signed operation revocation.
+  A real 2-of-2 Safe wrap/swap/cancel test passed on a fresh BSC fork.
+  See [Safe](SAFE.md).
+- CoW: [chain assessment](COW_CHAIN_SUPPORT.md) completed. BNB mainnet is listed;
+  private fork 31337 has no verified orderbook/solver, so the adapter stays off.
+- Reconciliation: bounded read-only jobs for EOA, order and Safe resources;
+  incomplete/ambiguous financial evidence retains reservations.
+- Monitoring and retention: authenticated aggregate operator health/metrics,
+  job heartbeats and configurable live-database terminal payload pruning with
+  permanent replay/funding/idempotency fences. See [operations](OPERATIONS.md).
+- Coordination: shared JDBC wallet/sender locks, durable pre-send admission,
+  global sliding quotas and capacity locks. Separate-JVM and real Safe duplicate
+  execution tests passed against one shared H2 TCP database.
+- [Tenant MCP](TENANT_MCP.md): scoped stateless Streamable HTTP, fixed REST-backed
+  tools, external financial authorization and shared idempotency. The official
+  MCP TypeScript client passed tenant/scope/origin and cross-process quota tests.
+
+Externally supplied EIP-1193/Privy-compatible adapters were already released in
+immutable SDK 0.3. Hosted Privy provisioning, an independent audit, mainnet
+execution and an unsupported private-fork CoW adapter are not claimed.
 
 ## Release discipline
 
 Each increment must keep existing signed terms, scoped ownership and ambiguous
 settlement protection intact. Back up H2 before app recreation; preserve the
 existing private fork, keeper, tunnel and owner credentials. Publish SDK versions
-as immutable tested artifacts; do not overwrite 0.1.0. The source 0.2 work is not
-a claim of registry availability until its own publish and consumer checks pass.
+as immutable tested artifacts; do not overwrite 0.1.0. SDK 0.3 publication and fresh-registry consumer checks are recorded in
+SDK_RELEASE_STATUS.md; new HTTP/MCP features do not alter that immutable package.

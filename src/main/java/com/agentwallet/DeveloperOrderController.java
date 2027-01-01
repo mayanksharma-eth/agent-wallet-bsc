@@ -15,6 +15,7 @@ class DeveloperOrderController {
     private final DeveloperOrders orders;
     private final DeveloperStore store;
     private final DeveloperController errors;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private DeveloperOrderReconciliation reconciler;
     DeveloperOrderController(DeveloperOrders orders,DeveloperStore store,DeveloperController errors) {this.orders=orders;this.store=store;this.errors=errors;}
     private DeveloperApiFilter.Principal principal(HttpServletRequest r,String scope) {
         var p=(DeveloperApiFilter.Principal)r.getAttribute(DeveloperApiFilter.PRINCIPAL);p.require(scope);return p;
@@ -54,6 +55,10 @@ class DeveloperOrderController {
     }
     @PostMapping("/{id}/cancel") Object cancel(@PathVariable long id,@RequestBody JsonNode body,HttpServletRequest r) {
         fields(body,"challengeId","signature");return write(r,"orders:cancel",body,()->orders.cancel(principal(r,"orders:cancel").tenant(),id,text(body,"challengeId",false),text(body,"signature",false)));
+    }
+    @PostMapping("/{id}/reconcile") Object reconcile(@PathVariable long id,@RequestBody JsonNode body,HttpServletRequest r) {
+        fields(body);principal(r,"orders:read");
+        return write(r,"executions:reconcile",body,()->reconciler.inspect(principal(r,"orders:read").tenant(),id));
     }
     @ExceptionHandler(DeveloperApiException.class) ResponseEntity<?> error(DeveloperApiException e,HttpServletRequest r) {return errors.apiError(e,r);}
     @ExceptionHandler({IllegalArgumentException.class,HttpMessageNotReadableException.class,org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class}) ResponseEntity<?> invalid(Exception e,HttpServletRequest r) {return errors.invalid(e,r);}

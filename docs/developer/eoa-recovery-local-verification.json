@@ -1,0 +1,31 @@
+{
+  "testedAt": "2027-01-01T14:30:34.242Z",
+  "environment": "isolated shared-H2 private BSC fork",
+  "fixture": "After real EOA wrap settlement, terminal SQL state was set UNKNOWN and reservation HELD while retaining the durable full-fill trade, terms and journal.",
+  "resourceId": "74268740370996939718777520071405955459138341787731129015496601870402035851543",
+  "reconciliation": {
+    "outcome": "CONFIRMED_FILLED",
+    "checkedAt": 1798813834,
+    "detail": "Canonical receipts and exact signed input/output matched the durable completed trade. No transaction was sent."
+  },
+  "status": "FILLED",
+  "reservation": "COMMITTED",
+  "reconciliationAndReplaySentNoTransaction": true,
+  "ledger": {
+    "committed": {
+      "BNB": "1000000000000000"
+    },
+    "utcDay": "2027-01-01",
+    "usd": {
+      "held": "0",
+      "committed": "0",
+      "units": "micro_usd",
+      "unvaluedAdmissions": 1
+    },
+    "held": {},
+    "accounting": "authorized_input_maximum",
+    "units": "raw_token_units",
+    "unresolvedHoldsCarryForward": true,
+    "policyId": "55646d16-c6b5-4753-9227-a55950cb7c5b"
+  }
+}

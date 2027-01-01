@@ -34,7 +34,7 @@ class DeveloperOrderStore {
         return new Row(resourceMapper.mapRow(r,index),r.getString("tenant"),r.getString("policy_id"),r.getInt("policy_version"),r.getLong("fork_block"),r.getString("settlement"),r.getString("evidence"));
     }
     Row get(String tenant,long id) {
-        return db.sql(SELECT+" AND d.tenant=? AND o.id=?").params(tenant,id).query(this::row).optional().orElseThrow(DeveloperApiException::notFound);
+        return db.sql(SELECT+" AND d.tenant=? AND o.id=?").params(tenant,id).query(this::row).optional().orElseThrow(()->developer.missingResource(tenant,"order",Long.toString(id)));
     }
     List<Row> list(String tenant,long offset,int limit) {
         return db.sql(SELECT+" AND d.tenant=? ORDER BY o.id DESC LIMIT ? OFFSET ?").params(tenant,limit,offset).query(this::row).list();

@@ -32,6 +32,16 @@ public class DeveloperController {
     private DeveloperTelemetry telemetry;
     private DeveloperAccess access;
     private DeveloperOrders orders;
+    private SafeService safe;
+    private DeveloperReconciliation reconciliation;
+    private DeveloperRetention retention;
+    @Value("${mandate.tenant-mcp-enabled:false}") private boolean tenantMcpEnabled;
+    @org.springframework.beans.factory.annotation.Autowired
+    void safe(SafeService safe){this.safe=safe;}
+    @org.springframework.beans.factory.annotation.Autowired
+    void reconciliation(DeveloperReconciliation reconciliation){this.reconciliation=reconciliation;}
+    @org.springframework.beans.factory.annotation.Autowired
+    void retention(DeveloperRetention retention){this.retention=retention;}
     @org.springframework.beans.factory.annotation.Autowired
     void orders(DeveloperOrders orders) {this.orders=orders;}
     private UsdValuation valuation;
@@ -215,6 +225,10 @@ public class DeveloperController {
         var supported=new ArrayList<>(List.of("isolated_policy_sessions","token_unit_caps","slippage_limits","policy_evaluation","external_wallet_swap_intents","simulation","execution_records","developer_wallet_signin","developer_credentials","daily_token_limits","output_token_restrictions","protocol_restrictions"));
         var unavailable=new ArrayList<>(List.of("usd_limits","tenant_orders","production_execution","contract_enforced_swap_policies","safe","privy","cow_protocol"));
         if(orders!=null && orders.enabled()) {supported.add("tenant_orders");unavailable.remove("tenant_orders");}
+        if(safe!=null&&safe.enabled()){supported.add("safe");unavailable.remove("safe");}
+        if(access!=null)supported.add("erc1271_ownership");
+        if(tenantMcpEnabled)supported.add("tenant_mcp");
+        if(reconciliation!=null&&reconciliation.enabled())supported.add("settlement_reconciliation");
         if(valuation!=null && valuation.configured()) {supported.add("usd_limits");unavailable.remove("usd_limits");}
         if(access!=null && access.fundingEnabled()) supported.add("session_wallet_funding");else unavailable.add("session_wallet_funding");
         var result=new LinkedHashMap<String,Object>(Map.of("environment","sandbox","chainId",props.chainId(),"policyEnforcement","application", "walletAuthorization","external_eip712_signature",
@@ -223,6 +237,11 @@ public class DeveloperController {
                 "routing",engine.policy().routing(),"analyticsEnabled",telemetry!=null && telemetry.enabled()));
         result.put("usdValuation",Map.of("sourceChainId",56,"configured",valuation!=null && valuation.configured(),"tokens",valuation==null?List.of():valuation.tokens(),"basis","live_oracle_reference_input","freshnessRequired",true));
         if(orders!=null) result.put("orders",orders.metadata());
+        if(safe!=null)result.put("safe",safe.metadata());
+        result.put("mcp",Map.of("enabled",tenantMcpEnabled,"endpoint","/v1/mcp","protocolVersion",TenantMcpController.VERSION,"transport","stateless_streamable_http","authentication","scoped_bearer"));
+        if(reconciliation!=null)result.put("reconciliation",Map.of("enabled",reconciliation.enabled(),"transactionSubmission",false,"requiredConfirmations",reconciliation.confirmations()));
+        if(retention!=null)result.put("retention",retention.configuration());
+        result.put("coordination",Map.of("backend","shared_jdbc","rateWindow","sliding_60_seconds","walletLocks","connection_owned","ambiguousOutcomesBlockWallet",true));
         return result;
     }
     @GetMapping(value="/openapi.json",produces="application/json") public ClassPathResource openapi() { return new ClassPathResource("static/developer-openapi.json"); }
@@ -267,15 +286,21 @@ public class DeveloperController {
             if(!address.matches("0x[0-9a-fA-F]{40}") || address.equalsIgnoreCase(chain.wallet())
                     || address.equalsIgnoreCase(org.web3j.crypto.Credentials.create(props.orders().solverKey()).getAddress()))
                 throw new IllegalArgumentException("Use an external wallet address; the shared demo and solver wallets are unavailable through v1.");
+            String deployed=chain.code(address);
+            if(deployed!=null&&!deployed.equals("0x"))throw new DeveloperApiException(409,"SAFE_ENDPOINT_REQUIRED","Contract wallets must use the supported Safe transaction lifecycle.");
             var request=body.get("intent");
             var reasons=new ArrayList<>(preflight(p.configuration(),request)); reasons.addAll(preflight(engine.policy(),request)); reasons.addAll(extraPreflight(owner.tenant(),p,request));
             if(!reasons.isEmpty()) throw new DeveloperApiException(409,"POLICY_REJECTED",String.join("; ",reasons));
+            long fork=chain.forkBlock();
+            if(fork<=0)throw new DeveloperApiException(503,"FORK_REQUIRED","A verifiable private fork is required.");
             var d=wallet.draftDeveloperIntent(text(request,"tokenIn"),text(request,"tokenOut"),amount(request),integer(request,"slippageBps",p.configuration().maxSlippageBps()),null,false,address,store.constraints(owner.tenant(),p.id()));
-            store.insertIntent(owner.tenant(),p,d);
+            if(chain.forkBlock()!=fork)throw new DeveloperApiException(409,"FORK_CHANGED","Fork changed while drafting; create a fresh draft.");
+            store.insertIntent(owner.tenant(),p,d);store.bindFork(owner.tenant(),d.id(),fork);
             return view(store.intent(owner.tenant(),d.id()));
         });
     }
     private Map<String,Object> view(IntentRow row) {
+        store.normalIntent(row);
         var result=new LinkedHashMap<String,Object>();
         result.put("id",row.id()); result.put("policyId",row.policyId()); result.put("policyVersion",row.policyVersion());
         result.put("status",row.status()); result.put("wallet",row.wallet()); result.put("draft",row.draft());
@@ -287,7 +312,7 @@ public class DeveloperController {
     @GetMapping("/intents/{id}") public Object getIntent(@PathVariable String id,HttpServletRequest r) { return view(store.intent(principal(r,"intents:read").tenant(),id)); }
     @PostMapping("/intents/{id}/simulate") public Object simulate(@PathVariable String id,@RequestBody JsonNode body,HttpServletRequest r) {
         fields(body);
-        return write(r,"intents:simulate",body,()->{ var row=store.intent(principal(r,"intents:simulate").tenant(),id); var result=wallet.simulateDeveloper(row.tenant(),id); store.simulated(row,result); if(result.received()!=null && result.reasons().isEmpty()) first(r,row.tenant(),"first_successful_simulation"); return result; });
+        return write(r,"intents:simulate",body,()->{ var row=store.intent(principal(r,"intents:simulate").tenant(),id); store.normalIntent(row); var result=wallet.simulateDeveloper(row.tenant(),id); store.simulated(row,result); if(result.received()!=null && result.reasons().isEmpty()) first(r,row.tenant(),"first_successful_simulation"); return result; });
     }
     private Map<String,Object> typedData(IntentRow row) {
         var fields=List.of(Map.of("name","tokenIn","type","address"),Map.of("name","tokenOut","type","address"),Map.of("name","amountIn","type","uint256"),
@@ -298,7 +323,7 @@ public class DeveloperController {
     @PostMapping("/intents/{id}/authorize") public Object authorize(@PathVariable String id,@RequestBody JsonNode body,HttpServletRequest r) {
         fields(body,"signature"); requireFork();
         return write(r,"intents:authorize",body,()->{
-            var row=store.intent(principal(r,"intents:authorize").tenant(),id); store.activePolicy(row);
+            var row=store.intent(principal(r,"intents:authorize").tenant(),id); store.activePolicy(row);store.normalIntent(row);
             if(!Set.of("DRAFT","AUTHORIZED").contains(row.status())) throw new DeveloperApiException(409,"INTENT_STATE","Intent cannot be authorized in its current state.");
             if(body.has("signature")) {
                 String signature=text(body,"signature");
@@ -314,6 +339,9 @@ public class DeveloperController {
         fields(body); requireFork();
         return write(r,"intents:execute",body,()->{
             var row=store.intent(principal(r,"intents:execute").tenant(),id); store.activePolicy(row);
+            store.normalIntent(row);
+            return wallet.coordinated(row.wallet(),row.id(),()->{
+            store.sameFork(row.tenant(),row.id(),chain.forkBlock());
             var constraints=store.constraints(row.tenant(),row.policyId());
             var quote=quote(constraints,row.draft().tokenIn(),row.draft().intent().amountIn());
             store.start(row,quote);
@@ -330,6 +358,7 @@ public class DeveloperController {
                 throw new DeveloperApiException(502,"SETTLEMENT_UNKNOWN","Execution outcome is unknown; retrieve this intent and inspect the chain before further action.");
             }
             return view(store.intent(row.tenant(),id));
+            });
         });
     }
     @GetMapping("/executions") public Object executions(@RequestParam(defaultValue="0") long offset,@RequestParam(defaultValue="20") int limit,HttpServletRequest r) {

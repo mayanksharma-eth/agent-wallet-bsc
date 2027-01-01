@@ -36,6 +36,11 @@ final class ExecutionEvidence implements Chain.TransactionObserver {
             }
         }
     }
+    static ExecutionEvidence refresh(Snapshot previous) {
+        if(previous==null)return new ExecutionEvidence(31337);
+        var pending=previous.transactions().stream().map(t->new Transaction(t.transactionHash(),t.from(),t.to(),t.operation(),"pending_or_unavailable",null,null,null)).toList();
+        return new ExecutionEvidence(previous.chainId(),snapshot->{},new Snapshot("rpc",previous.chainId(),previous.observedAt(),"observed_transactions","partial",null,pending));
+    }
 
     @Override public void submitted(String hash, String from, String to, String selector) {
         if (!hash(hash)) return;
