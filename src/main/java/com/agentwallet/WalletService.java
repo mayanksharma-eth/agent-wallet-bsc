@@ -274,6 +274,9 @@ public class WalletService {
     }
 
     private Trade execute(SwapIntent intent, String signature, String wallet, boolean developerAdmission) {
+        if (wallet != null && !wallet.equalsIgnoreCase(chain.wallet())
+                && wallet.equalsIgnoreCase(org.web3j.crypto.Credentials.create(props.orders().solverKey()).getAddress()))
+            throw new IllegalArgumentException("The server solver wallet is unavailable for visitor execution.");
         Chain me = account(wallet);
         // one swap at a time per wallet: they share its transaction nonces and allowances
         synchronized (locks.computeIfAbsent(me.wallet(), k -> new Object())) {

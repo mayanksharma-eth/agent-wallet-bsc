@@ -80,6 +80,20 @@ class DeveloperApiTest {
         assertThat(decision.get("reasons").toString()).contains("per-trade cap");
         assertThat(engine.policy().perTradeCap().get("WBNB")).isEqualByComparingTo("2");
     }
+    @Test void serverSolverCannotBeUsedAsADeveloperWallet() throws Exception {
+        String policyId=policy();var p=props();var o=p.orders();
+        var isolated=new WalletProperties(p.rpcUrl(),p.chainId(),p.privateKey(),p.dexes(),p.tokens(),p.policy(),
+                new WalletProperties.Orders(o.settlementRpcUrl(),VISITOR_KEY,o.stopLossTwapSeconds(),o.stopLossSlippageBps(),o.maxStopLossSlippageBps(),o.oraclePools()));
+        var controller=new DeveloperController(store,engine,isolated,wallet,new IntentSigner(31337,Credentials.create(ANVIL0_KEY)),chain,"https://demo.mandate.fund");
+        String keys=json.writeValueAsString(List.of(new DeveloperApiFilter.ApiKey(DeveloperStore.hash("alpha"),"tenant_a",Set.of("intents:write"))));
+        api=MockMvcBuilders.standaloneSetup(controller).addFilter(new DeveloperApiFilter(store,json,keys,"")).build();
+        var denied=response(postJson("/v1/intents","{\"policyId\":\""+policyId+"\",\"wallet\":\""+VISITOR+"\",\"intent\":{\"action\":\"wrap\",\"tokenIn\":\"BNB\",\"tokenOut\":\"WBNB\",\"amount\":\"0.01\",\"slippageBps\":0}}","alpha","solver-isolation"),400);
+        assertThat(denied.get("error").get("message").asText()).contains("solver");
+        var intent=new SwapIntent(SwapIntent.NATIVE,WBNB,ONE,ONE,BigInteger.TEN,java.time.Instant.now().getEpochSecond()+300,false);
+        String signature=new IntentSigner(31337,Credentials.create(VISITOR_KEY)).sign(intent);
+        var guarded=new WalletService(isolated,chain,null,new IntentSigner(31337,Credentials.create(ANVIL0_KEY)),engine,new Store(db));
+        assertThatThrownBy(()->guarded.execute(intent,signature,VISITOR)).hasMessageContaining("solver");
+    }
     @Test void developerSimulationIsTenantScopedAndCannotUseTheLegacyEndpoint() throws Exception {
         String id = draft(policy());
         assertThatThrownBy(() -> wallet.simulate(id)).isInstanceOf(IllegalArgumentException.class)

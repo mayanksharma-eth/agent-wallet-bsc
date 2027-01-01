@@ -2,12 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { randomBytes } from 'node:crypto';
 import { Mandate } from '../dist/index.js';
 
-// Published Anvil test account #1. Restricted to an explicitly supplied loopback fork.
-const TEST_KEY = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
-const WALLET = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 const run = promisify(execFile);
+async function cast(args) {
+  try { return (await run('cast', args, { env: { ...process.env, FOUNDRY_DISABLE_NIGHTLY_WARNING: '1' } })).stdout.trim(); }
+  catch { throw new Error('Ephemeral fork test wallet command failed'); }
+}
 const enabled = Boolean(process.env.MANDATE_FORK_RPC_URL && process.env.MANDATE_TEST_BASE_URL);
 
 test('real fork: SDK draft, simulate, external EIP-712 signature, wrap and swap settle once', { skip: !enabled, timeout: 240000 }, async () => {
@@ -20,6 +22,10 @@ test('real fork: SDK draft, simulate, external EIP-712 signature, wrap and swap 
     const value = await response.json(); assert.equal(value.error, undefined); return value.result;
   }
   assert.equal(await rpc('eth_chainId'), '0x7a69');
+  // Fresh client-owned account, separate from the server demo and solver keys.
+  const TEST_KEY = '0x' + randomBytes(32).toString('hex');
+  const WALLET = await cast(['wallet', 'address', '--private-key', TEST_KEY]);
+  await rpc('anvil_setBalance', [WALLET, '0xde0b6b3a7640000']);
   const anonymous = new Mandate({ environment: 'sandbox', baseUrl: apiUrl.origin, timeoutMs: 180000 });
   const capabilities = await anonymous.capabilities();
   const handoff = await anonymous.sandbox.createSession({ maxSlippageBps: 100, perTradeCap: { BNB: '1', WBNB: '0.1' }, routing: capabilities.routing });
@@ -34,8 +40,8 @@ test('real fork: SDK draft, simulate, external EIP-712 signature, wrap and swap 
     const simulation = await mandate.intents.simulate(created.id);
     assert.deepEqual(simulation.reasons, []); assert.notEqual(simulation.received, null);
     const prepared = await mandate.intents.prepareAuthorization(created.id);
-    const { stdout } = await run('cast', ['wallet', 'sign', '--data', JSON.stringify(prepared.typedData), '--private-key', TEST_KEY], { env: { ...process.env, FOUNDRY_DISABLE_NIGHTLY_WARNING: '1' } });
-    await mandate.intents.submitAuthorization(created.id, stdout.trim());
+    const signature = await cast(['wallet', 'sign', '--data', JSON.stringify(prepared.typedData), '--private-key', TEST_KEY]);
+    await mandate.intents.submitAuthorization(created.id, signature);
     const options = { idempotencyKey: 'fork-execute-' + created.id };
     const result = await mandate.intents.execute(created.id, options);
     assert.equal(result.status, 'FILLED');

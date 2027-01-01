@@ -178,7 +178,9 @@ public class DeveloperController {
         return write(r,"intents:write",body,()->{
             Principal owner=principal(r,"intents:write"); var p=active(owner.tenant(),text(body,"policyId"));
             String address=text(body,"wallet");
-            if(!address.matches("0x[0-9a-fA-F]{40}") || address.equalsIgnoreCase(chain.wallet())) throw new IllegalArgumentException("Use an external wallet address; the shared demo wallet is unavailable through v1.");
+            if(!address.matches("0x[0-9a-fA-F]{40}") || address.equalsIgnoreCase(chain.wallet())
+                    || address.equalsIgnoreCase(org.web3j.crypto.Credentials.create(props.orders().solverKey()).getAddress()))
+                throw new IllegalArgumentException("Use an external wallet address; the shared demo and solver wallets are unavailable through v1.");
             var request=body.get("intent");
             var reasons=new ArrayList<>(preflight(p.configuration(),request)); reasons.addAll(preflight(engine.policy(),request));
             if(!reasons.isEmpty()) throw new DeveloperApiException(409,"POLICY_REJECTED",String.join("; ",reasons));
