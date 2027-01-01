@@ -10,12 +10,14 @@ const track = name => {
 };
 let credential, session, policy;
 let collectEvents = false;
+let fundingEnabled = false, fundingUsed = false, fundingReady = false;
 let walletAddress, currentIntent, lastDecision;
 let executionKey;
+let walletProvider, disposableProvider;
 async function api(path, body, idempotencyKey) {
   const response = await fetch('/v1' + path, { method: body === undefined ? 'GET' : 'POST',
-    headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(body !== undefined && path.startsWith('/intents') ? { 'Idempotency-Key': idempotencyKey || crypto.randomUUID() } : {}), ...(credential ? { Authorization: 'Bearer ' + credential } : {}) },
-    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15000), redirect: 'error', credentials: 'omit', cache: 'no-store' });
+    headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(body !== undefined && (path.startsWith('/intents') || path === '/sandbox/funding') ? { 'Idempotency-Key': idempotencyKey || crypto.randomUUID() } : {}), ...(credential ? { Authorization: 'Bearer ' + credential } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(path === '/sandbox/funding' ? 180000 : 15000), redirect: 'error', credentials: 'omit', cache: 'no-store' });
   const value = await response.json();
   if (!response.ok) throw new Error(value.error?.message || 'The backend is unavailable. Create a fresh sandbox session.');
   return value;
@@ -29,6 +31,10 @@ function invalidate() { lastDecision = undefined; currentIntent = undefined; $('
 function lockInputs(locked) {
   for (const field of $('evaluation').querySelectorAll('input,select,button')) field.disabled = locked;
   $('connectWallet').disabled = locked;
+  $('createDisposableWallet').disabled = locked;
+  $('fundWallet').disabled = locked || !walletAddress || !fundingEnabled || fundingUsed;
+  $('fundingStatus').disabled = locked || !walletAddress || !fundingEnabled;
+  $('fundedExample').disabled = locked || !walletAddress || !fundingReady;
 }
 async function evaluate() {
   invalidate(); lockInputs(true);
@@ -61,6 +67,8 @@ async function initialize() {
     policy = await api('/policies/' + encodeURIComponent(session.policyId));
     const capabilities = await api('/capabilities');
     collectEvents = capabilities.analyticsEnabled === true;
+    fundingEnabled = capabilities.supported.includes('session_wallet_funding');
+    $('fundingMessage').textContent = fundingEnabled ? 'One funding admission per session and wallet on this fork. The ownership signature grants no trading authority.' : 'Disposable funding is disabled on this backend. Bring your own fork balances.';
     $('configuration').textContent = JSON.stringify(policy.configuration, null, 2);
     $('expires').textContent = 'Expires at ' + new Date(session.expiresAt * 1000).toLocaleTimeString();
     $('rpcUrl').textContent = location.origin + '/rpc';
@@ -79,19 +87,93 @@ async function initialize() {
 $('evaluation').addEventListener('submit', event => { event.preventDefault(); evaluate(); });
 $('developerMode').addEventListener('change', event => { $('developer').hidden = !event.target.checked; if (event.target.checked) track('developer_mode_opened'); });
 $('copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('example').textContent); $('copyStatus').textContent = 'Copied'; track('sdk_example_copied'); } catch { $('copyStatus').textContent = 'Select the example to copy it manually.'; } });
+function approveDisposableSignature(payload) {
+  const dialog = $('signatureReview');
+  if (dialog.open) throw new Error('Another signature review is pending.');
+  $('signatureReviewDetails').textContent = JSON.stringify(payload, null, 2);
+  return new Promise(resolve => {
+    function finish(approved) {
+      $('approveDisposableSignature').removeEventListener('click', yes);
+      $('declineDisposableSignature').removeEventListener('click', no);
+      dialog.removeEventListener('cancel', cancel); dialog.close();
+      $('signatureReviewDetails').textContent = ''; resolve(approved);
+    }
+    function yes(event) { if (event.isTrusted) finish(true); }
+    function no() { finish(false); }
+    function cancel(event) { event.preventDefault(); finish(false); }
+    $('approveDisposableSignature').addEventListener('click', yes);
+    $('declineDisposableSignature').addEventListener('click', no);
+    dialog.addEventListener('cancel', cancel); dialog.showModal();
+  });
+}
+$('createDisposableWallet').addEventListener('click', async () => {
+  $('createDisposableWallet').disabled = true;
+  try {
+    if (!disposableProvider) disposableProvider = MandateSandboxWallet.createDisposableWallet({ origin: location.origin, approve: approveDisposableSignature });
+    await disposableProvider.request({ method: 'eth_chainId' });
+    walletProvider = disposableProvider; walletAddress = disposableProvider.address; fundingReady = false;
+    $('createDisposableWallet').textContent = 'Use disposable browser wallet';
+    $('walletStatus').textContent = 'Disposable test wallet: ' + walletAddress + '. Its key is held in this page only and is lost on reload.';
+    await evaluate();
+    if (fundingEnabled) showFunding(await api('/sandbox/funding'));
+  } catch (error) { $('walletStatus').textContent = error.message; }
+  finally { $('createDisposableWallet').disabled = false; }
+});
 $('connectWallet').addEventListener('click', async () => {
   try {
-    if (!window.ethereum) throw new Error('An EIP-1193 wallet is required. You can still inspect policy decisions and use the SDK.');
-    const chain = await window.ethereum.request({ method: 'eth_chainId' });
+    walletProvider = window.ethereum;
+    if (!walletProvider) throw new Error('An EIP-1193 wallet is required. You can still inspect policy decisions and use the SDK.');
+    const chain = await walletProvider.request({ method: 'eth_chainId' });
     if (String(chain).toLowerCase() !== '0x7a69') throw new Error('Select the private sandbox network, chain 31337, in your wallet first. RPC: ' + location.origin + '/rpc');
-    const accounts = await window.ethereum.request({ method: 'eth_requestAccounts' });
+    const accounts = await walletProvider.request({ method: 'eth_requestAccounts' });
     if (!Array.isArray(accounts) || !/^0x[0-9a-fA-F]{40}$/.test(accounts[0])) throw new Error('No wallet address was provided.');
     const changedWallet = walletAddress !== accounts[0];
     walletAddress = accounts[0];
-    if (changedWallet) await evaluate();
+    if (changedWallet) { fundingReady = false; await evaluate(); }
+    if (fundingEnabled) showFunding(await api('/sandbox/funding'));
+    $('fundWallet').disabled = !fundingEnabled || fundingUsed; $('fundingStatus').disabled = !fundingEnabled;
     $('walletStatus').textContent = 'External wallet: ' + walletAddress + '. Only this wallet can sign its intents.';
     $('simulate').disabled = !lastDecision?.allowed;
   } catch (error) { $('walletStatus').textContent = error.message; }
+});
+function showFunding(value) {
+  fundingReady = value.status === 'FUNDED' && value.wallet?.toLowerCase() === walletAddress?.toLowerCase();
+  $('fundedExample').disabled = !fundingReady;
+  fundingUsed = value.status !== 'NOT_REQUESTED';
+  $('fundingMessage').textContent = value.status === 'FUNDED'
+    ? 'Disposable funds delivered to ' + value.wallet + ': ' + value.wrappedAmount + ' WBNB plus BNB for the fork. Choose an amount within your policy, evaluate, then simulate.'
+    : value.status === 'RESET' ? 'The fork reset after funding. Create a new session from the policy playground to request fresh disposable funds.'
+    : 'Funding status: ' + value.status + '. Inspect wallet balances before any further request.';
+  $('fundWallet').disabled = fundingUsed || !fundingEnabled || !walletAddress;
+}
+$('fundedExample').addEventListener('click', async () => {
+  const raw = value => { const [whole, fraction = ''] = value.split('.'); return BigInt(whole + fraction.padEnd(18, '0')); };
+  const sample = (cap, ceiling) => cap && raw(cap) > 0n ? raw(cap) < raw(ceiling) ? cap : ceiling : undefined;
+  const swap = sample(policy.configuration.perTradeCap.WBNB, '0.01');
+  const wrap = sample(policy.configuration.perTradeCap.BNB, '0.01');
+  if (!fundingReady || (!swap && !wrap)) { $('fundingMessage').textContent = 'Your policy does not allow a funded input asset. Create a new session with a positive BNB or WBNB cap.'; return; }
+  $('action').value = swap ? 'swap' : 'wrap'; $('tokenIn').value = swap ? 'WBNB' : 'BNB'; $('tokenOut').value = swap ? 'USDT' : 'WBNB';
+  $('amount').value = swap || wrap; $('slippage').value = swap ? policy.configuration.maxSlippageBps : 0;
+  await evaluate();
+});
+$('fundingStatus').addEventListener('click', async () => {
+  try { showFunding(await api('/sandbox/funding')); }
+  catch (error) { $('fundingMessage').textContent = error.message; }
+});
+$('fundWallet').addEventListener('click', async () => {
+  lockInputs(true); $('fundWallet').disabled = true;
+  try {
+    if (!walletAddress || !fundingEnabled || fundingUsed) throw new Error('Connect an eligible wallet on the fork first.');
+    if (String(await walletProvider.request({ method: 'eth_chainId' })).toLowerCase() !== '0x7a69') throw new Error('Select chain 31337 before requesting test funds.');
+    const challenge = await api('/sandbox/funding/challenge', { wallet: walletAddress });
+    const message = '0x' + Array.from(new TextEncoder().encode(challenge.message), byte => byte.toString(16).padStart(2, '0')).join('');
+    const signature = await walletProvider.request({ method: 'personal_sign', params: [message, walletAddress] });
+    $('fundingMessage').textContent = 'Funding the private fork from a separate disposable test account…';
+    fundingUsed = true;
+    showFunding(await api('/sandbox/funding', { challengeId: challenge.id, signature }));
+  } catch (error) {
+    $('fundingMessage').textContent = error.message + ' Retrieve funding status before making another request.';
+  } finally { lockInputs(false); }
 });
 $('simulate').addEventListener('click', async () => {
   lockInputs(true); $('simulate').disabled = true; $('sign').disabled = true; $('execute').disabled = true;
@@ -110,11 +192,11 @@ $('simulate').addEventListener('click', async () => {
 $('sign').addEventListener('click', async () => {
   lockInputs(true); $('sign').disabled = true;
   try {
-    if (!currentIntent || !window.ethereum) throw new Error('Create and simulate an intent first.');
-    if (String(await window.ethereum.request({ method: 'eth_chainId' })).toLowerCase() !== '0x7a69') throw new Error('Select chain 31337 before signing.');
+    if (!currentIntent || !walletProvider) throw new Error('Create and simulate an intent first.');
+    if (String(await walletProvider.request({ method: 'eth_chainId' })).toLowerCase() !== '0x7a69') throw new Error('Select chain 31337 before signing.');
     const authorization = await api('/intents/' + encodeURIComponent(currentIntent.id) + '/authorize', {});
     $('transactionPreview').textContent = JSON.stringify({ wallet: authorization.wallet, typedData: authorization.typedData }, null, 2);
-    const signature = await window.ethereum.request({ method: 'eth_signTypedData_v4', params: [authorization.wallet, JSON.stringify(authorization.typedData)] });
+    const signature = await walletProvider.request({ method: 'eth_signTypedData_v4', params: [authorization.wallet, JSON.stringify(authorization.typedData)] });
     await api('/intents/' + encodeURIComponent(currentIntent.id) + '/authorize', { signature });
     $('executionMessage').textContent = 'Wallet authorization accepted. Execute once to submit this exact intent on the fork.';
     $('execute').disabled = false;

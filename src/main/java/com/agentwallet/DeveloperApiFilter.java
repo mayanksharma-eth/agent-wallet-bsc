@@ -35,9 +35,10 @@ public class DeveloperApiFilter extends OncePerRequestFilter {
     static final String PRINCIPAL = "mandate.principal";
     static final String REQUEST_ID = "mandate.requestId";
     private static final Logger log = LoggerFactory.getLogger(DeveloperApiFilter.class);
-    static final Set<String> GUEST_SCOPES = Set.of("policies:read", "policies:evaluate", "intents:read", "intents:write", "intents:simulate", "intents:authorize", "intents:execute", "executions:read");
-    private static final Set<String> VALID_SCOPES = Set.of("policies:read", "policies:write", "policies:evaluate", "intents:read",
+    static final Set<String> GUEST_SCOPES = Set.of("policies:read", "policies:evaluate", "intents:read", "intents:write", "intents:simulate", "intents:authorize", "intents:execute", "executions:read", "sandbox:fund");
+    static final Set<String> APPLICATION_SCOPES = Set.of("policies:read", "policies:write", "policies:evaluate", "intents:read",
             "intents:write", "intents:simulate", "intents:authorize", "intents:execute", "executions:read");
+    private static final Set<String> VALID_SCOPES = java.util.stream.Stream.concat(APPLICATION_SCOPES.stream(),java.util.stream.Stream.of("keys:manage","sandbox:fund")).collect(java.util.stream.Collectors.toUnmodifiableSet());
     private final List<ApiKey> keys;
     private final Set<String> origins;
     private final DeveloperStore store;
@@ -98,7 +99,7 @@ public class DeveloperApiFilter extends OncePerRequestFilter {
                 }
             }
             boolean isPublic = ("GET".equals(request.getMethod()) && Set.of("/v1/health", "/v1/capabilities", "/v1/networks", "/v1/openapi.json").contains(request.getRequestURI()))
-                    || ("POST".equals(request.getMethod()) && Set.of("/v1/sandbox/sessions", "/v1/sandbox/sessions/claim", "/v1/analytics/events").contains(request.getRequestURI()));
+                    || ("POST".equals(request.getMethod()) && Set.of("/v1/sandbox/sessions", "/v1/sandbox/sessions/claim", "/v1/analytics/events", "/v1/auth/challenge", "/v1/auth/verify").contains(request.getRequestURI()));
             Principal principal = null;
             if (!isPublic) {
                 String authorization = request.getHeader("Authorization");
@@ -110,6 +111,7 @@ public class DeveloperApiFilter extends OncePerRequestFilter {
                         principal = new Principal(key.tenant(), key.scopes(), null); break;
                     }
                 }
+                if (principal == null) principal = store.credential(digest).orElse(null);
                 if (principal == null) {
                     var session = store.session(digest).orElseThrow(() -> new DeveloperApiException(401, "UNAUTHENTICATED", "Credential is invalid or expired."));
                     principal = new Principal("sandbox:" + session.id(), GUEST_SCOPES, session.id());

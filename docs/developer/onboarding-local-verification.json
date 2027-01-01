@@ -1,0 +1,42 @@
+{
+  "testedAt": "2027-01-01T06:25:57.086Z",
+  "baseUrl": "http://127.0.0.1:18081",
+  "wallet": "0xaDD3eF64Fb6b0eE01B3DfbA8393e538bc44Cc1B9",
+  "credentials": "scoped, hashed at rest, revoked after check",
+  "funding": {
+    "status": "FUNDED",
+    "chainId": 31337,
+    "wallet": "0xaDD3eF64Fb6b0eE01B3DfbA8393e538bc44Cc1B9",
+    "forkBlock": 142701403,
+    "nativeBalance": "0.1",
+    "wrappedAmount": "0.02",
+    "transactionHashes": [
+      "0xf468bc12b68eca73e57e8032c3dbb63539c1d48905170a1b0ca46e688569cdfb",
+      "0x1dcbdda0f9ae7d4755176aef55380b5efaea17792c7f4e1dede6b4dc317bdc1a",
+      "0xf54bd7a4e1d5c7661f992bcaa0faa357a1771a818010973e6fecdca00055eaf5"
+    ]
+  },
+  "executions": [
+    {
+      "action": "wrap",
+      "id": "18958183750546798696930761707888263217639789743925534612600099049851545700165",
+      "status": "FILLED",
+      "actualOutput": "0.01",
+      "gasUsed": "27938",
+      "transactionHashes": [
+        "0xd073c0999bb82b40eb59066c213493757b4f2219d1e982a422c761f0645b5c12"
+      ]
+    },
+    {
+      "action": "swap",
+      "id": "26687594236088579622824143479864687020349375168463056530848822304047874101978",
+      "status": "FILLED",
+      "actualOutput": "4.62421092455792195",
+      "gasUsed": "201859",
+      "transactionHashes": [
+        "0x0caed23b44a1d084e7d4c66d34b0b329dc70f01a4d4f5977ef56b884f8500e57",
+        "0xf1eb6027d54d358e02605d3a714078f16e4bbf1bb809222ec14a68a23fdecb43"
+      ]
+    }
+  ]
+}

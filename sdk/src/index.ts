@@ -100,6 +100,11 @@ export interface MandateOptions {
   fetch?: typeof globalThis.fetch;
 }
 export interface MutationOptions { idempotencyKey?: string }
+export type ApplicationScope = "policies:read" | "policies:write" | "policies:evaluate" | "intents:read" | "intents:write" | "intents:simulate" | "intents:authorize" | "intents:execute" | "executions:read";
+export interface OwnershipChallenge { id: string; wallet: string; message: string; expiresAt: number }
+export interface DeveloperLogin { token: string; wallet: string; expiresAt: number; scopes: string[] }
+export interface DeveloperKey { id: string; name: string; scopes: ApplicationScope[]; kind: "application"; createdAt: number; expiresAt: number; revoked: boolean }
+export interface FundingStatus { status: "NOT_REQUESTED" | "PENDING" | "FUNDED" | "UNKNOWN" | "RESET"; chainId: 31337; wallet?: string; forkBlock?: number; nativeBalance?: string; wrappedAmount?: string; transactionHashes?: string[] }
 export class MandateError extends Error {
   constructor(message: string, readonly code: string, readonly status?: number, readonly requestId?: string,
               readonly retryAfterSeconds?: number) { super(message); this.name = "MandateError"; }
@@ -238,6 +243,40 @@ function identifier(value: string): string {
   if (typeof value !== "string" || !/^[A-Za-z0-9-]{1,80}$/.test(value)) invalid("Invalid resource ID");
   return encodeURIComponent(value);
 }
+function externalAddress(value: unknown): string {
+  const address = requireString(value); if (!/^0x[0-9a-fA-F]{40}$/.test(address)) invalid("Invalid external wallet address"); return address;
+}
+function ownershipChallenge(value: unknown): OwnershipChallenge {
+  const v = record(value); return { id: requireString(v.id), wallet: externalAddress(v.wallet), message: requireString(v.message), expiresAt: requireInteger(v.expiresAt) };
+}
+const applicationScopes = new Set<ApplicationScope>(["policies:read", "policies:write", "policies:evaluate", "intents:read", "intents:write", "intents:simulate", "intents:authorize", "intents:execute", "executions:read"]);
+function keyScopes(value: unknown): ApplicationScope[] {
+  const scopes = stringArray(value);
+  if (!scopes.length || new Set(scopes).size !== scopes.length || scopes.some(scope => !applicationScopes.has(scope as ApplicationScope))) invalid("Unsupported or duplicate application scopes");
+  return scopes as ApplicationScope[];
+}
+function developerKey(value: unknown): DeveloperKey {
+  const v = record(value); if (v.kind !== "application") throw new MandateError("Invalid developer key kind", "INVALID_RESPONSE");
+  return { id: requireString(v.id), name: requireString(v.name), scopes: keyScopes(v.scopes), kind: "application", createdAt: requireInteger(v.createdAt), expiresAt: requireInteger(v.expiresAt), revoked: requireBoolean(v.revoked) };
+}
+function ownershipSignature(signature: string): string {
+  if (!/^0x[0-9a-fA-F]{130}$/.test(signature)) invalid("Expected a 65-byte ownership signature"); return signature;
+}
+function fundingStatus(value: unknown): FundingStatus {
+  const v = record(value), status = requireString(v.status);
+  if (v.chainId !== 31337 || !["NOT_REQUESTED", "PENDING", "FUNDED", "UNKNOWN", "RESET"].includes(status)) throw new MandateError("Invalid fork funding status", "INVALID_RESPONSE");
+  const result: FundingStatus = { status: status as FundingStatus["status"], chainId: 31337 };
+  if (v.wallet !== undefined) result.wallet = externalAddress(v.wallet);
+  if (v.forkBlock !== undefined) result.forkBlock = requireInteger(v.forkBlock);
+  if (status === "FUNDED") {
+    if (!result.wallet) throw new MandateError("Missing funded wallet", "INVALID_RESPONSE");
+    decimal(v.nativeBalance, "nativeBalance"); decimal(v.wrappedAmount, "wrappedAmount");
+    result.nativeBalance = v.nativeBalance; result.wrappedAmount = v.wrappedAmount;
+    result.transactionHashes = stringArray(v.transactionHashes);
+    if (!result.transactionHashes.length || result.transactionHashes.some(hash => !/^0x[0-9a-fA-F]{64}$/.test(hash))) throw new MandateError("Invalid funding transaction hashes", "INVALID_RESPONSE");
+  }
+  return result;
+}
 export class Mandate {
   private readonly url: string;
   private readonly transport: typeof globalThis.fetch;
@@ -253,6 +292,34 @@ export class Mandate {
     this.timeout = options.timeoutMs ?? 65000; this.retries = options.maxReadRetries ?? 0;
     if (!Number.isInteger(this.timeout) || this.timeout < 1 || this.timeout > 300000 || !Number.isInteger(this.retries) || this.retries < 0 || this.retries > 2) invalid("Invalid timeout or retry configuration");
   }
+  readonly auth = {
+    challenge: (wallet: string): Promise<OwnershipChallenge> => this.request("POST", "/auth/challenge", { wallet: externalAddress(wallet) }, ownershipChallenge),
+    verify: (challengeId: string, signature: string): Promise<DeveloperLogin> => this.request("POST", "/auth/verify", { challengeId: identifier(challengeId), signature: ownershipSignature(signature) }, value => {
+      const v = record(value); return { token: requireString(v.token), wallet: externalAddress(v.wallet), expiresAt: requireInteger(v.expiresAt), scopes: stringArray(v.scopes) };
+    }),
+    logout: (): Promise<{ signedOut: true }> => this.request("POST", "/auth/logout", {}, value => {
+      if (record(value).signedOut !== true) throw new MandateError("Sign-out was not confirmed", "INVALID_RESPONSE"); return { signedOut: true };
+    }),
+  };
+  readonly keys = {
+    create: (input: { name: string; scopes: ApplicationScope[]; expiresInDays: number }, options?: MutationOptions): Promise<{ token: string; key: DeveloperKey }> => {
+      if (!input.name || input.name.length > 80 || /[\u0000-\u001f\u007f]/.test(input.name)) invalid("Key name must contain 1–80 printable characters");
+      if (!Number.isInteger(input.expiresInDays) || input.expiresInDays < 1 || input.expiresInDays > 90) invalid("Key expiry must be 1–90 days");
+      return this.request("POST", "/keys", { ...input, scopes: keyScopes(input.scopes) }, value => {
+        const v = record(value); return { token: requireString(v.token), key: developerKey(v.key) };
+      }, options);
+    },
+    list: (options: { offset?: number; limit?: number } = {}): Promise<Page<DeveloperKey>> => {
+      const offset = options.offset ?? 0, limit = options.limit ?? 20;
+      if (!Number.isInteger(offset) || offset < 0 || offset > 1000000 || !Number.isInteger(limit) || limit < 1 || limit > 100) invalid("Invalid key pagination");
+      return this.request("GET", `/keys?offset=${offset}&limit=${limit}`, undefined, value => {
+        const v = record(value); if (!Array.isArray(v.items)) throw new MandateError("Invalid key list", "INVALID_RESPONSE"); return { items: v.items.map(developerKey), offset: requireInteger(v.offset), limit: requireInteger(v.limit), hasMore: requireBoolean(v.hasMore) };
+      });
+    },
+    revoke: (id: string, options?: MutationOptions): Promise<{ id: string; revoked: true }> => this.request("POST", `/keys/${identifier(id)}/revoke`, {}, value => {
+      const v = record(value); if (v.revoked !== true) throw new MandateError("Revocation was not confirmed", "INVALID_RESPONSE"); return { id: requireString(v.id), revoked: true };
+    }, options),
+  };
   private async request<T>(method: string, path: string, body: unknown, parse: (value: unknown) => T, options: MutationOptions = {}): Promise<T> {
     if (options.idempotencyKey !== undefined && !/^[A-Za-z0-9._:-]{8,128}$/.test(options.idempotencyKey)) invalid("Invalid idempotencyKey");
     const headers: Record<string, string> = { "Accept": "application/json" };
@@ -338,6 +405,9 @@ export class Mandate {
     },
   };
   readonly sandbox = {
+    fundingChallenge: (wallet: string): Promise<OwnershipChallenge> => this.request("POST", "/sandbox/funding/challenge", { wallet: externalAddress(wallet) }, ownershipChallenge),
+    fund: (challengeId: string, signature: string, options?: MutationOptions): Promise<FundingStatus> => this.request("POST", "/sandbox/funding", { challengeId: identifier(challengeId), signature: ownershipSignature(signature) }, fundingStatus, options),
+    fundingStatus: (): Promise<FundingStatus> => this.request("GET", "/sandbox/funding", undefined, fundingStatus),
     createSession: (configuration: PolicyConfiguration): Promise<{ session: Session; redirectUrl: string; referenceExpiresIn: number; mode: "policy_locked" }> => this.request("POST", "/sandbox/sessions", { policy: config(configuration) }, value => {
       const v = record(value);
       if (v.mode !== "policy_locked") throw new MandateError("Unsupported session mode", "INVALID_RESPONSE");

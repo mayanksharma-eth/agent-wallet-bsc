@@ -30,6 +30,9 @@ public class DeveloperController {
     private final Chain chain;
     private final String sandboxUrl;
     private DeveloperTelemetry telemetry;
+    private DeveloperAccess access;
+    @org.springframework.beans.factory.annotation.Autowired
+    void access(DeveloperAccess access) { this.access=access; }
     @org.springframework.beans.factory.annotation.Autowired
     void telemetry(DeveloperTelemetry telemetry) { this.telemetry=telemetry; }
     private boolean tracking(HttpServletRequest r) { return !"1".equals(r.getHeader("DNT")) && !"1".equals(r.getHeader("Sec-GPC")); }
@@ -130,9 +133,11 @@ public class DeveloperController {
     @GetMapping("/health") public Map<String,Object> health() { return Map.of("status","ok","version","v1","environment","sandbox","chainReadiness","not_checked"); }
     @GetMapping("/networks") public Map<String,Object> networks() { return Map.of("networks",List.of(Map.of("chainId",props.chainId(),"name","Local BSC fork","production",false))); }
     @GetMapping("/capabilities") public Map<String,Object> capabilities() {
+        var supported=new ArrayList<>(List.of("isolated_policy_sessions","token_unit_caps","slippage_limits","policy_evaluation","external_wallet_swap_intents","simulation","execution_records","developer_wallet_signin","developer_credentials"));
+        var unavailable=new ArrayList<>(List.of("usd_limits","daily_limits","tenant_orders","production_execution","contract_enforced_swap_policies","safe","privy","cow_protocol"));
+        if(access!=null && access.fundingEnabled()) supported.add("session_wallet_funding");else unavailable.add("session_wallet_funding");
         return Map.of("environment","sandbox","chainId",props.chainId(),"policyEnforcement","application", "walletAuthorization","external_eip712_signature",
-                "supported",List.of("isolated_policy_sessions","token_unit_caps","slippage_limits","policy_evaluation","external_wallet_swap_intents","simulation","execution_records"),
-                "unavailable",List.of("session_wallet_funding","usd_limits","daily_limits","tenant_orders","production_execution","contract_enforced_swap_policies","safe","privy","cow_protocol"),
+                "supported",supported,"unavailable",unavailable,
                 "tokens",props.tokens(),"executionProviders",props.dexes().stream().map(WalletProperties.Dex::name).toList(),
                 "routing",engine.policy().routing(),"analyticsEnabled",telemetry!=null && telemetry.enabled());
     }

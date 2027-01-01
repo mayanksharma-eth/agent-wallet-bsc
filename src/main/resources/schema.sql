@@ -116,3 +116,29 @@ CREATE TABLE IF NOT EXISTS developer_milestones (
   subject_hash VARCHAR(64) NOT NULL, event_name VARCHAR(96) NOT NULL,
   bucket_day VARCHAR(10) NOT NULL, PRIMARY KEY(subject_hash,event_name)
 );
+
+-- Public wallet ownership challenges are short-lived, purpose- and tenant-bound,
+-- and atomically consumed. No wallet key or signature is retained here.
+CREATE TABLE IF NOT EXISTS developer_wallet_challenges (
+  id VARCHAR(64) PRIMARY KEY, wallet VARCHAR(42) NOT NULL,
+  purpose VARCHAR(32) NOT NULL, subject VARCHAR(128) NOT NULL,
+  message CLOB NOT NULL, expires BIGINT NOT NULL,
+  consumed BOOLEAN NOT NULL DEFAULT FALSE, created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS developer_challenges_wallet ON developer_wallet_challenges(wallet,created_at);
+CREATE INDEX IF NOT EXISTS developer_challenges_expiry ON developer_wallet_challenges(expires);
+CREATE TABLE IF NOT EXISTS developer_keys (
+  id VARCHAR(64) PRIMARY KEY, tenant VARCHAR(128) NOT NULL,
+  name VARCHAR(80) NOT NULL, token_hash VARCHAR(64) NOT NULL UNIQUE,
+  scopes CLOB NOT NULL, kind VARCHAR(16) NOT NULL,
+  created_at BIGINT NOT NULL, expires BIGINT NOT NULL,
+  revoked BOOLEAN NOT NULL DEFAULT FALSE,
+  request_hash VARCHAR(64), UNIQUE(tenant,request_hash)
+);
+CREATE INDEX IF NOT EXISTS developer_keys_tenant ON developer_keys(tenant,created_at);
+CREATE INDEX IF NOT EXISTS developer_keys_live ON developer_keys(kind,expires,revoked);
+CREATE TABLE IF NOT EXISTS sandbox_funding (
+  session_id VARCHAR(64) PRIMARY KEY, wallet VARCHAR(42) NOT NULL,
+  fork_block BIGINT NOT NULL, status VARCHAR(16) NOT NULL,
+  result CLOB, created_at BIGINT NOT NULL, UNIQUE(wallet,fork_block)
+);

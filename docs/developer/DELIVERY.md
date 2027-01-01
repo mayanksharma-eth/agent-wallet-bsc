@@ -16,8 +16,8 @@ loads the policy, and obtains an actual rejection without an RPC/model call.
 Visitors can edit the request, connect an external wallet already on chain 31337,
 create/simulate a permitted intent, explicitly sign its EIP-712 payload, execute
 once, and inspect the intent/receipt/history. Session policies cannot be edited,
-revoked or replaced by guest credentials. No session wallet/faucet is provided;
-the external address needs balances on the fork. The original shared trading
+revoked or replaced by guest credentials. The follow-up onboarding foundation adds ownership-proven disposable funding
+and an optional browser-only test wallet; see [ONBOARDING.md](ONBOARDING.md). The original shared trading
 and order demo remains separate.
 
 The SDK provides the same backend contract to another application, without its
@@ -174,7 +174,8 @@ There is no external analytics provider or public cross-tenant metrics endpoint.
 
 ## Remaining dependencies / limitations
 
-- No automatic wallet/token funding or per-session private-key wallet provisioner.
+- Disposable browser wallets and funding are implemented in the onboarding
+  follow-up; custody/import of real wallet keys is not provided.
 - No tenant limit/stop-loss API or SDK methods: existing orders still use the
   owner-controlled shared demo. External order authorization and tenant-safe
   cancellation need implementation first.

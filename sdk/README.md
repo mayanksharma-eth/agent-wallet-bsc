@@ -123,3 +123,15 @@ imports and the public TypeScript declarations, and tests an actual client reque
 through an injected transport. Set `MANDATE_PACK_TEST_LIVE=1` to additionally test
 a guest policy decision against the deployed HTTPS API; no signing or execution
 is performed by that check. `prepack` always builds the distribution.
+
+
+## Source 0.2 preview: developer access and disposable funding
+
+The following additions are in source 0.2, separate from npm 0.1.0:
+`auth.challenge/verify/logout`, `keys.create/list/revoke`, and
+`sandbox.fundingChallenge/fund/fundingStatus`. See
+[onboarding](https://github.com/mayanksharma-eth/agent-wallet-bsc/blob/main/docs/developer/ONBOARDING.md).
+Ownership messages require a separate explicit EOA signature. App keys cannot
+manage credentials or sign financial intents. Key-creation replay returns 409
+because secrets are shown only once. An unknown funding outcome is reserved;
+query status and balances instead of changing keys to retry it.

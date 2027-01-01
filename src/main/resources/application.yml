@@ -124,6 +124,7 @@ wallet:
 
 # Developer credentials are SHA-256 digests, never wallet keys. Empty = no external API access.
 mandate:
+  sandbox-funding-enabled: ${MANDATE_SANDBOX_FUNDING_ENABLED:false}
   analytics-enabled: ${MANDATE_ANALYTICS_ENABLED:false}
   api-keys: ${MANDATE_API_KEYS:[]}
   allowed-origins: ${MANDATE_ALLOWED_ORIGINS:}

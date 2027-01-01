@@ -654,3 +654,6 @@ cd contracts && forge test --fork-url http://127.0.0.1:8545 -j 1
 ## License
 
 [MIT](LICENSE)
+
+Developer account sign-in, scoped credential management and disposable-fork
+onboarding are documented in [ONBOARDING.md](docs/developer/ONBOARDING.md).

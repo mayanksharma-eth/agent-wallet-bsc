@@ -146,3 +146,23 @@ Tests: `ExecutionEvidenceTest`,
 `DeveloperApiTest.rpcEvidenceIsJournaledDuringExecutionAndPersistsInTenantReceipts`,
 `aTimedOutSendRetainsItsHashWithoutInventingSettlementOrRetrying`; SDK receipt
 validation and live-fork tests.
+
+
+## Developer ownership and disposable-fork onboarding
+
+- EOA ownership proofs are origin/chain/purpose/subject bound, expiring and
+  atomically single-use. Login is application authentication, not financial
+  authorization. Every swap/wrap still needs its exact EIP-712 signature.
+- Self-service application keys are scoped, hashed at rest and expire; secrets
+  appear once and never enter idempotency responses. App keys cannot receive
+  keys:manage. Listings and revocations are tenant-qualified and paginated.
+- Funding reserves admission durably before side effects, checks actual chain
+  31337/fork/token deployment, and uses a new faucet account rather than the
+  visitor, shared demo or solver account. It sends positive top-ups without
+  overwriting visitor balances and verifies delivered WBNB before success.
+- Funding uncertainty remains reserved, and fork-reset detection requires a new
+  session. No mutation is automatically retried after an uncertain outcome.
+- The optional browser wallet generates a disposable test key in page memory,
+  never imports/exports it or sends it to the backend, and requires a real review
+  click for each signature. Its provider refuses other chains, arbitrary-message
+  signing and direct transaction sends. Reloading loses this disposable key.

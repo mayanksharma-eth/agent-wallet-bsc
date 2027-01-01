@@ -1,0 +1,17 @@
+{
+  "name": "mandate-sandbox-browser-wallet",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "ethers": "6.18.0"
+  },
+  "overrides": {
+    "ws": "8.23.4"
+  }
+}

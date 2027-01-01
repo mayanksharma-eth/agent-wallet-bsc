@@ -7,12 +7,21 @@ and connected landing were deployed and verified on 2026-12-30; see
 also served at `/v1/openapi.json`. Run `python3 scripts/generate-openapi.py` to
 regenerate it. The capability audit and dependency plan are in [IMPLEMENTATION.md](IMPLEMENTATION.md).
 
+## Developer sign-in and disposable funding
+
+See [ONBOARDING.md](ONBOARDING.md) for EOA ownership sign-in, scoped app-key
+creation/revocation and funded sandbox wallets. New guest funding is isolated
+from the shared demo wallet, and every financial intent still requires its own
+signature. The optional disposable browser key stays in page memory and is lost
+on reload. Source SDK 0.2 methods are separate from the verified npm 0.1 release.
+
 ## Five-minute quickstart
 
 1. Start the existing BSC-fork backend as described in the root README. The chain
    must be 31337. The RPC stays private. Do not connect this backend to mainnet.
-2. Provision a random application credential with the scopes needed below.
-   Configure its SHA-256 digest, tenant and scopes using `MANDATE_API_KEYS`:
+2. Use `/developer.html` to sign in with an external EOA and create an application
+   key with policies:read/write/evaluate for this example. Alternatively the
+   operator can configure a credential digest, tenant and scopes using `MANDATE_API_KEYS`:
 
    ```json
    [{"tokenHash":"<64 lowercase hex SHA-256 of your application credential>","tenant":"my_application","scopes":["policies:read","policies:write","policies:evaluate","intents:read","intents:write","intents:simulate","intents:authorize","intents:execute","executions:read"]}]
@@ -20,9 +29,9 @@ regenerate it. The capability audit and dependency plan are in [IMPLEMENTATION.m
 
    Use an established secret manager or `node:crypto.randomBytes(32)` to create a
    credential. Hash the credential as UTF-8; send the original only in the Bearer
-   header. Keep configuration server-side. No API-key self-service endpoint or
-   credential rotation is performed by this change. Missing configuration fails
-   closed: no external developer account can authenticate.
+   header. Keep configuration server-side. Wallet ownership sign-in and scoped key management are described above.
+   Operator credentials continue to work without rotation. Missing or expired
+   credentials always fail closed.
 3. Install the SDK: `npm install mandate-fund-sdk`. Version 0.1.0 is published
    on [npm](https://www.npmjs.com/package/mandate-fund-sdk); its registry integrity
    and a clean consumer installation were verified against the deployed API.
@@ -99,8 +108,9 @@ wallet. API credentials do not replace the external signature. No private keys,
 wallet grants or sensitive signed payloads travel through the link. Losing the
 reference response requires a fresh session; the link is not recovered from logs.
 The separate trading demo does not inherit this isolated session's policy.
-No session wallet is automatically provisioned or funded. The connected address
-must already have token and gas balances on the local fork. A BNB wrapping cap
+A disposable browser wallet can be created locally, or an external EOA can be
+connected. When enabled, ownership-proven guest funding supplies test assets
+from a separate faucet account. A BNB wrapping cap
 can be configured separately from its WBNB swap cap. Select chain 31337 manually
 using the backend's read-only `/rpc` URL before connecting. The UI locks submission
 after an unknown settlement and never asks for a mainnet transaction or approval.

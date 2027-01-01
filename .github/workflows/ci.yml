@@ -3,6 +3,22 @@ name: CI
 on: [push, pull_request]
 
 jobs:
+  browser-wallet:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run build
+      - run: git diff --exit-code -- ../src/main/resources/static/disposable-wallet.bundle.js ../src/main/resources/static/disposable-wallet.NOTICES.txt
   test:
     runs-on: ubuntu-latest
     steps:

@@ -93,6 +93,11 @@ public class DeveloperStore {
         return db.sql("SELECT * FROM sandbox_sessions WHERE credential_hash=? AND redeemed=TRUE AND expires>?")
                 .params(credentialHash, now()).query((r,n) -> new SessionView(r.getString("id"), r.getString("policy_id"), r.getLong("expires"))).optional();
     }
+    Optional<DeveloperApiFilter.Principal> credential(String digest) {
+        return db.sql("SELECT tenant,scopes FROM developer_keys WHERE token_hash=? AND revoked=FALSE AND expires>?")
+                .params(digest,now()).query((r,n) -> new DeveloperApiFilter.Principal(r.getString("tenant"),
+                        java.util.Set.copyOf(List.of(decode(r.getString("scopes"),String[].class))),null)).optional();
+    }
     void insertIntent(String tenant, PolicyView p, SwapDraft draft) {
         db.sql("INSERT INTO developer_intents(id,tenant,policy_id,policy_version,wallet,body,status,created_at) VALUES(?,?,?,?,?,?,'DRAFT',?)")
                 .params(draft.id(), tenant, p.id(), p.version(), draft.wallet(), encode(draft), now()).update();
@@ -148,6 +153,9 @@ public class DeveloperStore {
     }
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 60000)
     public void expireSessions() {
+        db.sql("DELETE FROM developer_wallet_challenges WHERE expires<?").param(now()-3600).update();
+        db.sql("DELETE FROM developer_keys WHERE kind='session' AND expires<?").param(now()-3600).update();
+        db.sql("UPDATE sandbox_funding SET status='UNKNOWN' WHERE status='PENDING' AND created_at<?").param(now()-600).update();
         db.sql("UPDATE developer_intents SET signature=NULL WHERE status IN ('DRAFT','AUTHORIZED') AND created_at<?").param(now()-600).update();
         db.sql("DELETE FROM developer_policies WHERE tenant IN (SELECT CONCAT('sandbox:',id) FROM sandbox_sessions WHERE expires<=?)").param(now()).update();
         db.sql("DELETE FROM sandbox_sessions WHERE expires<=?").param(now()).update();

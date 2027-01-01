@@ -1,0 +1,15 @@
+{
+  "testedAt": "2027-01-01T06:28:38.308Z",
+  "origin": "http://127.0.0.1:18081",
+  "signingImplementation": "actual self-hosted browser bundle executed in a browser-like JS context; no DOM/UI claim",
+  "wallet": "0x458C2f60e2Efd3b60DfD6b10f044eC977c646896",
+  "explicitTestApprovals": 2,
+  "funding": "FUNDED",
+  "execution": "FILLED",
+  "actualOutput": "4.624209982059047295",
+  "gasUsed": "201859",
+  "transactions": [
+    "0xff757cde45f589d1beb1aebcf66ce2ad6730c7661fe82d93d297d4e43abbdb33",
+    "0xb7ad4019a2ba94857074c8d672d03c77dce2f093fdd06661eec08a91acc3f223"
+  ]
+}
