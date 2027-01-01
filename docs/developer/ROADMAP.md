@@ -60,6 +60,17 @@ profile, including mobile import, cancellation and actual signed fork settlement
   cancellation and actual route-restricted settlement; mobile spacing refinement
   was visually inspected and its final DOM run passed.
 
+## Locally verified — supplied wallet-provider adapters (SDK 0.3 source)
+
+- EIP-1193 adapter binds an account and refuses non-fork/changed networks,
+  changed accounts, foreign typed domains, altered schemas and expired intents.
+- Ownership proofs require the configured origin and exact purpose/lifetime.
+- Privy-compatible adapter consumes an already-authenticated supplied Ethereum
+  provider. Hosted Privy provisioning and Safe execution remain separate work.
+- 26 offline SDK tests pass; actual compiled disposable-wallet funding and signed
+  settlement passed through the supplied-provider adapter. This is EIP-1193
+  interoperability, not a claim of a live hosted Privy account test.
+
 ## Next dependent increments
 
 1. Tenant-owned limit/stop-loss orders reusing the existing order contract and

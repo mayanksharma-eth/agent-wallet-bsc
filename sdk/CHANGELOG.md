@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 — source preview, not published
+
+- Supplied EIP-1193 and Privy-compatible provider adapters with exact typed intent validation.
+- Origin/purpose/expiry-bound ownership signing and account/network change detection.
+- No hosted Privy provisioning, network switching or direct transaction-send methods.
+
 ## 0.2.0 — 2027-01-01
 
 - Wallet ownership sign-in and management-session sign-out.

@@ -1,6 +1,6 @@
 {
   "name": "mandate-fund-sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Typed adapters for the Mandate fork sandbox developer API",
   "type": "module",
   "exports": {

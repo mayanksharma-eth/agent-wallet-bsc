@@ -532,3 +532,99 @@ export class Mandate {
     });
   }
 }
+
+/** A supplied wallet provider. The SDK never creates accounts, requests transfers or switches networks. */
+export interface Eip1193Provider {
+  request(args: { method: string; params?: unknown[] }): Promise<unknown>;
+}
+export interface ProviderAdapterOptions {
+  /** Expected first-party backend origin; required for ownership proofs. */
+  origin?: string;
+}
+export interface ProviderWalletAdapter extends WalletAdapter {
+  signOwnership(challenge: OwnershipChallenge, purpose: "login" | "funding"): Promise<string>;
+}
+const intentFields = [
+  ["tokenIn", "address"], ["tokenOut", "address"], ["amountIn", "uint256"], ["minAmountOut", "uint256"],
+  ["nonce", "uint256"], ["deadline", "uint256"], ["allowPartialFill", "bool"],
+];
+/** Binds one account on chain 31337. Account/network changes require a new adapter. */
+export function createEip1193Adapter(provider: Eip1193Provider, options: ProviderAdapterOptions = {}): ProviderWalletAdapter {
+  if (!provider || typeof provider.request !== "function") invalid("An EIP-1193 provider is required");
+  let expectedOrigin: URL | undefined;
+  if (options.origin !== undefined) {
+    expectedOrigin = new URL(options.origin);
+    if (!(expectedOrigin.protocol === "https:" || (expectedOrigin.protocol === "http:" && ["localhost", "127.0.0.1"].includes(expectedOrigin.hostname))) || expectedOrigin.username || expectedOrigin.password || expectedOrigin.search || expectedOrigin.hash || expectedOrigin.pathname !== "/") invalid("origin must be a trusted HTTPS origin or loopback HTTP");
+  }
+  let bound: string | undefined;
+  async function request(method: string, params?: unknown[]): Promise<unknown> {
+    try { return await provider.request({ method, ...(params === undefined ? {} : { params }) }); }
+    catch (error) {
+      if (error instanceof MandateError) throw error;
+      throw new MandateError(typeof error === "object" && error !== null && "code" in error && error.code === 4001 ? "Wallet request was declined." : "Wallet request failed.", "WALLET_REQUEST_FAILED");
+    }
+  }
+  async function chain(): Promise<void> {
+    const value = await request("eth_chainId");
+    if (typeof value !== "string" || !/^0x[0-9a-f]+$/i.test(value) || BigInt(value) !== 31337n) throw new MandateError("Select the private fork, chain 31337, in your wallet.", "CHAIN_MISMATCH");
+  }
+  async function account(connect: boolean): Promise<string> {
+    await chain();
+    const value = await request(connect && bound === undefined ? "eth_requestAccounts" : "eth_accounts");
+    if (!Array.isArray(value) || typeof value[0] !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(value[0])) throw new MandateError("The wallet did not provide an account.", "WALLET_ACCOUNT_REQUIRED");
+    const address = value[0];
+    if (bound !== undefined && address.toLowerCase() !== bound.toLowerCase()) throw new MandateError("Wallet account changed; create a new adapter and review a new request.", "WALLET_CHANGED");
+    bound ??= address; await chain(); return bound;
+  }
+  function authorization(payload: AuthorizationPayload): void {
+    const value = record(payload), domain = record(value.domain), types = record(value.types), message = record(value.message);
+    if (value.primaryType !== "SwapIntent" || domain.name !== "AgentWallet" || domain.version !== "1" || domain.chainId !== 31337 || Object.keys(domain).some(k => !["name", "version", "chainId"].includes(k)) || Object.keys(types).some(k => !["SwapIntent", "EIP712Domain"].includes(k))) invalid("Only Mandate private-fork SwapIntent authorization is supported");
+    if (!Array.isArray(types.SwapIntent) || JSON.stringify(types.SwapIntent.map(field => { const f = record(field); return [f.name, f.type]; })) !== JSON.stringify(intentFields)) invalid("Unexpected intent fields or field order");
+    if (types.EIP712Domain !== undefined && JSON.stringify(stringArrayFields(types.EIP712Domain)) !== JSON.stringify([["name", "string"], ["version", "string"], ["chainId", "uint256"]])) invalid("Unexpected domain fields");
+    if (Object.keys(message).length !== 7 || Object.keys(message).some(k => !intentFields.some(([name]) => name === k))) invalid("Unexpected signed message fields");
+    const parsed = swapIntent(message);
+    if (BigInt(parsed.amountIn) <= 0n || [parsed.amountIn, parsed.minAmountOut, parsed.nonce].some(v => BigInt(v) >= 2n ** 256n) || parsed.deadline <= Math.floor(Date.now() / 1000) || parsed.deadline > Math.floor(Date.now() / 1000) + 600) invalid("Intent amount or deadline is outside private-fork authorization bounds");
+  }
+  function stringArrayFields(value: unknown): unknown[] {
+    if (!Array.isArray(value)) invalid("Invalid typed domain");
+    return value.map(field => { const f = record(field); return [f.name, f.type]; });
+  }
+  return Object.freeze({
+    getAddress: () => account(true),
+    signAuthorization: async (payload: AuthorizationPayload): Promise<string> => {
+      // Validate the exact serialized snapshot that will be sent to the wallet, before yielding.
+      const serialized = JSON.stringify(payload); authorization(JSON.parse(serialized));
+      const address = await account(true);
+      const signature = ownershipSignature(requireString(await request("eth_signTypedData_v4", [address, serialized])));
+      await account(false); return signature;
+    },
+    signOwnership: async (challenge: OwnershipChallenge, purpose: "login" | "funding"): Promise<string> => {
+      if (!expectedOrigin) invalid("Configure the expected backend origin before signing ownership proofs");
+      if (purpose !== "login" && purpose !== "funding") invalid("Unsupported ownership purpose");
+      const now = Math.floor(Date.now() / 1000), proof = ownershipChallenge(challenge), site = expectedOrigin!;
+      if (proof.expiresAt <= now || proof.expiresAt > now + 300 || proof.message.length > 4096) invalid("Ownership challenge is expired or has an unexpected lifetime");
+      const lines = proof.message.split("\n"), find = (prefix: string) => lines.filter(line => line.startsWith(prefix));
+      const uri = find("URI: "), expiry = find("Expiration Time: "), issued = find("Issued At: ");
+      const resource = find("- urn:mandate:purpose:");
+      const action = purpose === "login" ? "Sign in to the Mandate developer sandbox. This does not authorize a transaction or wallet spending." : "Request disposable BNB and WBNB on the private Mandate fork. This does not authorize a transaction or wallet spending.";
+      identifier(proof.id);
+      if (lines.length !== 15 || lines[2] !== "" || lines[3] !== action || lines[4] !== "" || lines[12] !== "Resources:" || !/^- urn:mandate:subject:[a-f0-9]{64}$/.test(lines[14]!) || lines[13] !== "- urn:mandate:purpose:" + purpose || lines[0] !== site.host + " wants you to sign in with your Ethereum account:" || lines[1]?.toLowerCase() !== proof.wallet.toLowerCase()
+          || uri.length !== 1 || uri[0] !== "URI: " + site.origin || find("Version: ").join() !== "Version: 1" || find("Chain ID: ").join() !== "Chain ID: 31337"
+          || resource.length !== 1 || resource[0] !== "- urn:mandate:purpose:" + purpose || find("Request ID: ").join() !== "Request ID: " + proof.id
+          || find("Nonce: ").length !== 1 || !/^Nonce: [a-f0-9]{32}$/.test(find("Nonce: ")[0]!)
+          || expiry.length !== 1 || Date.parse(expiry[0]!.slice(17)) !== proof.expiresAt * 1000 || issued.length !== 1
+          || !Number.isFinite(Date.parse(issued[0]!.slice(11))) || Date.parse(issued[0]!.slice(11)) > now * 1000 || Date.parse(issued[0]!.slice(11)) >= proof.expiresAt * 1000 || proof.expiresAt * 1000 - Date.parse(issued[0]!.slice(11)) > 300000
+          || !proof.message.includes("This does not authorize a transaction or wallet spending.")) invalid("Ownership challenge does not match the configured origin, purpose or lifetime");
+      const address = await account(true);
+      if (address.toLowerCase() !== proof.wallet.toLowerCase()) throw new MandateError("The ownership challenge belongs to a different wallet.", "WALLET_CHANGED");
+      const encoded = "0x" + Array.from(new TextEncoder().encode(proof.message), byte => byte.toString(16).padStart(2, "0")).join("");
+      const signature = ownershipSignature(requireString(await request("personal_sign", [encoded, address])));
+      await account(false); return signature;
+    },
+  });
+}
+/** Adapts a wallet already supplied by your authenticated Privy integration; no Privy service is provisioned here. */
+export async function createPrivyAdapter(wallet: { getEthereumProvider(): Promise<Eip1193Provider> }, options: ProviderAdapterOptions = {}): Promise<ProviderWalletAdapter> {
+  if (!wallet || typeof wallet.getEthereumProvider !== "function") invalid("Supply an existing Privy Ethereum wallet");
+  return createEip1193Adapter(await wallet.getEthereumProvider(), options);
+}

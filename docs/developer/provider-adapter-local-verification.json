@@ -1,0 +1,16 @@
+{
+  "testedAt": "2027-01-01T07:27:57.810Z",
+  "origin": "http://127.0.0.1:18081",
+  "signingImplementation": "actual self-hosted browser bundle executed in a browser-like JS context; no DOM/UI claim",
+  "wallet": "0xe39a14f06Ac5736BB3932f8818b1531F288946Ba",
+  "providerAdapter": "supplied Privy-compatible EIP-1193 provider; no hosted Privy provisioning",
+  "explicitTestApprovals": 2,
+  "funding": "FUNDED",
+  "execution": "FILLED",
+  "actualOutput": "4.624209039560460787",
+  "gasUsed": "201859",
+  "transactions": [
+    "0x2c7cbfa4e941c66fee3a2a98185d182aa3b230804caf1e11dca7517b7dd01d79",
+    "0x40d9db577cabd703dc587ec08c4ce81cb26e663831910162c7a22fdfe34bb634"
+  ]
+}

@@ -162,3 +162,26 @@ exact micro-USD, including unvalued prior admissions that can block new daily US
 admission. `IntentResource.spendingAdmission` captures the peak reservation and
 latest admitted feed/block observation. See the backend
 [USD valuation guide](https://github.com/mayanksharma-eth/agent-wallet-bsc/blob/main/docs/developer/USD_VALUATION.md).
+
+
+### Supplied wallet providers (0.3 source preview)
+
+```ts
+import { createEip1193Adapter, createPrivyAdapter } from "mandate-fund-sdk";
+const adapter = createEip1193Adapter(provider, { origin: "https://demo.mandate.fund" });
+const wallet = await adapter.getAddress();
+const prepared = await guest.intents.prepareAuthorization(intent.id);
+const signature = await adapter.signAuthorization(prepared.typedData);
+await guest.intents.submitAuthorization(intent.id, signature);
+```
+
+For an existing authenticated Privy wallet, use
+`await createPrivyAdapter(privyWallet, {origin})`. It consumes that wallet's
+EIP-1193 provider; it does not provision Privy, bypass its authentication, import
+keys or claim a hosted Privy integration. Ownership proof signing requires the
+expected backend origin and explicit purpose (`login` or `funding`). Financial
+signing accepts only the exact unexpired private-fork SwapIntent schema. The
+adapter binds one account, checks chain 31337 before and after signing, and refuses
+account/network changes. It never switches networks or requests direct sends.
+The backend remains responsible for verifying the returned signature. See the
+[typed example](examples/provider.ts). These methods are not in npm 0.1/0.2.
