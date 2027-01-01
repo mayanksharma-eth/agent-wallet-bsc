@@ -1,0 +1,47 @@
+{
+  "testedAt": "2027-01-01T07:03:04.792Z",
+  "baseUrl": "http://127.0.0.1:18081",
+  "wallet": "0xdDD94E95819e2E2Ebd947dd079fD5F06Cad17066",
+  "policyId": "174ebf5d-2dd0-4fce-9d5c-99efab5c5a19",
+  "checks": [
+    "policy-locked constraints",
+    "real separate-account funding",
+    "two authorized drafts compete for one daily budget",
+    "rejected execution sends nothing",
+    "idempotent success counted once",
+    "actual allowlisted DEX execution",
+    "exact conservative spending totals",
+    "full application process restart retains ledger and blocks exhausted budget"
+  ],
+  "ledger": {
+    "policyId": "174ebf5d-2dd0-4fce-9d5c-99efab5c5a19",
+    "utcDay": "2027-01-01",
+    "accounting": "authorized_input_maximum",
+    "units": "raw_token_units",
+    "held": {},
+    "committed": {
+      "BNB": "10000000000000000",
+      "WBNB": "5000000000000000"
+    },
+    "unresolvedHoldsCarryForward": true
+  },
+  "executions": [
+    {
+      "id": "22296922941146346410815037709626525536440662946761236058138453919012710146358",
+      "status": "FILLED",
+      "route": "WBNB.deposit",
+      "transactionHashes": [
+        "0xf70ceddc38bddce85c9519efca67a5b2cea9dd0cd300fce10a4ed778c046c1fc"
+      ]
+    },
+    {
+      "id": "22286749966524943888308768452891711228749807417928559453674655804335165110276",
+      "status": "FILLED",
+      "route": "PancakeSwap V2",
+      "transactionHashes": [
+        "0x1a5e767af0dbe481c24846ef379ad23ed7975b88ba4a46f1a28baf1ac637d1c7",
+        "0x1c3053c1cf881fb5d97855280ba309d24a8a1a45381e72120e50b7833e567c95"
+      ]
+    }
+  ]
+}

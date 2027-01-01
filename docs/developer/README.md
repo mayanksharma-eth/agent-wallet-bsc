@@ -130,8 +130,7 @@ into WBNB, via action `wrap`.
 Read-only evaluation returns a **preflight**, not a simulation, quote, authorization
 or guarantee of execution. It checks token membership, amount and proposed
 slippage using the same policy checks; the server's baseline policy also applies
-during intent creation/execution. There is no reliable USD valuation, daily
-spending ledger, per-tenant output-token/protocol list, threshold auto-approval,
+during intent creation/execution. There is no USD valuation, threshold auto-approval,
 transfer execution or arbitrary recipient support. Unknown request fields are
 rejected rather than silently ignored.
 
@@ -294,3 +293,50 @@ minutes. The private state file is created with mode 0600 and contains the test
 session credential; remove it after testing. Verification uses a fresh idempotency
 key, compares the original draft/nonce and simulates again without signing or
 submitting any transaction. The script refuses non-local backend origins.
+
+
+## Optional daily and route constraints (API 1.2 / SDK 0.2 source)
+
+The stable three-field configuration remains compatible with SDK 0.1. Fetch or
+replace extra constraints using `/v1/policies/{id}/constraints` (GET/PATCH).
+PATCH requires policies:write, an Idempotency-Key and `{version, constraints}`;
+it increments the same policy version and invalidates older unsigned/signed
+drafts. Ordinary configuration updates preserve these constraints and all ledger
+entries. Revocation prevents future admission, not an already-sent transaction.
+
+```json
+{
+  "version": 1,
+  "constraints": {
+    "dailyTokenCap": {"BNB": "0.015", "WBNB": "0.005"},
+    "allowedOutputTokens": ["WBNB", "USDT"],
+    "allowedProtocols": ["WBNB.deposit", "PancakeSwap V2"]
+  }
+}
+```
+
+`dailyTokenCap: {}` disables daily caps. When at least one daily cap exists,
+inputs without an entry cannot be sold. Null or omitted allowlists allow all
+server-configured options; an empty array denies all. Lists accept configured
+output symbols/addresses and exact execution provider names, plus WBNB.deposit.
+Restricted providers are filtered from real draft, simulation and execution
+plans, including split and two-hop paths. These constraints are application
+checks on this policy, not a wallet-wide guard against unrelated software.
+
+`GET /v1/policies/{id}/spending` requires policies:read and returns exact raw-token
+strings. Accounting reserves **maximum authorized input**, not measured actual
+spending: FILLED and PARTIAL consume the full authorization; pre-send BLOCKED
+releases it; EXECUTING and UNKNOWN keep it held across restarts and UTC boundaries.
+Committed admissions use the UTC day of admission. Two transactions serialize on
+the policy row so daily admission and EXECUTING transition commit atomically.
+Policy updates never reset spending. On upgrade, historical admitted developer
+executions are backfilled once; completed rows without an admission timestamp use
+the latest possible UTC admission day (their signed deadline), conservatively.
+Uncertain older executions stay held. There is no manual release for uncertain
+settlement; reconciliation must establish an outcome first.
+
+Public session creation accepts the same optional top-level `constraints` object.
+It is installed atomically with the initial policy, version 1. Guests can read
+constraints/spending but cannot change them. SDK 0.2 source supports
+`policies.constraints/updateConstraints/spending` and the second createSession
+argument `{constraints}`; the registry's 0.1 release does not include these methods.

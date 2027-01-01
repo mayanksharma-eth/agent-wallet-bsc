@@ -32,6 +32,17 @@ release is `9fb3c10a402d5913226622fff1117df361f19f58`. Public HTTP/SDK and compi
 wallet integration passed. Native browser/mobile review is pending because the
 browser was being actively used during the verification attempt.
 
+## Locally verified — daily token reservations and route constraints
+
+- Atomic per-policy SQL admission and durable conservative input ledger.
+- HELD reservations survive unknown outcomes, process restarts and UTC boundaries.
+- FILLED/PARTIAL commit authorized maxima; known pre-send BLOCKED releases them.
+- Versioned output-token/provider restrictions on actual draft/simulate/execute routes.
+- Optional locked guest constraints, source SDK methods and landing controls.
+- 82 Java tests, 19 offline SDK tests, packed consumer and actual funded fork
+  wrap/rejected second admission/allowlisted swap passed. Full app restart
+  preserved the ledger and exhausted-budget rejection. Public rollout follows.
+
 ## Next dependent increments
 
 1. Durable per-policy spending reservations and a daily ledger. Add output-token

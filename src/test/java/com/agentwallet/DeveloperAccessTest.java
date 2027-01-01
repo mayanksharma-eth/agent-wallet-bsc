@@ -36,11 +36,11 @@ class DeveloperAccessTest {
     static final String KEY="0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
     static final String WALLET=Credentials.create(KEY).getAddress();
     final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
-    JdbcClient db;DeveloperStore store;DeveloperAccess access;MockMvc api;Chain chain,source,recipient;Web3j web3j;
+    JdbcClient db; org.springframework.jdbc.datasource.DataSourceTransactionManager manager;DeveloperStore store;DeveloperAccess access;MockMvc api;Chain chain,source,recipient;Web3j web3j;
     @BeforeEach void setup() throws Exception {
         var ds=new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1");
         new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(ds);
-        db=JdbcClient.create(ds);store=new DeveloperStore(db,json);
+        manager=new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds); db=JdbcClient.create(ds);store=new DeveloperStore(db,json,manager);
         chain=mock(Chain.class,withSettings().mockMaker(org.mockito.MockMakers.SUBCLASS));
         source=mock(Chain.class,withSettings().mockMaker(org.mockito.MockMakers.SUBCLASS));
         recipient=mock(Chain.class,withSettings().mockMaker(org.mockito.MockMakers.SUBCLASS));web3j=mock(Web3j.class,withSettings().mockMaker(org.mockito.MockMakers.SUBCLASS));

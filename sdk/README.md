@@ -83,7 +83,7 @@ Developer credentials can create policies within their tenant. Every execution
 requires the named external wallet's signature. API keys cannot sign for a wallet.
 
 Amounts and caps are decimal strings; signed amounts and nonces are integer
-strings. Policies use sold-token units, not USD. There is no daily ledger.
+strings. Policies use sold-token units, not USD. SDK 0.2 source additionally supports conservative daily token budgets and output/provider restrictions.
 The server's routing mode and token/router allowlists still apply. A developer
 policy can further restrict spending, but cannot expand the shared server policy.
 
@@ -135,3 +135,23 @@ Ownership messages require a separate explicit EOA signature. App keys cannot
 manage credentials or sign financial intents. Key-creation replay returns 409
 because secrets are shown only once. An unknown funding outcome is reserved;
 query status and balances instead of changing keys to retry it.
+
+
+### Daily budgets and route restrictions (0.2 source preview)
+
+```ts
+const extra = await mandate.policies.updateConstraints(policy.id, policy.version, {
+  dailyTokenCap: { BNB: "0.015", WBNB: "0.005" },
+  allowedOutputTokens: ["WBNB", "USDT"],
+  allowedProtocols: ["WBNB.deposit", "PancakeSwap V2"]
+});
+const spending = await mandate.policies.spending(policy.id);
+```
+
+Constraint updates increment the policy version; create new intents afterward.
+Basic configuration updates preserve constraints and spending. Null/omitted
+allowlists permit server-configured options; [] denies all. An empty daily map
+disables daily caps; with entries, absent input tokens cannot be sold.
+Spending reports exact raw-unit strings for full authorized maxima. PARTIAL
+consumes its full authorization and UNKNOWN keeps its hold across UTC days and
+restarts. This is conservative admission accounting, not an actual-spend total.

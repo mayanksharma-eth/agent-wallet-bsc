@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Mandate Sandbox Developer API",
-    "version": "1.1.0",
-    "description": "Fork-only adapters to existing services. No production wallet support, tenant orders, daily/USD accounting or cryptographically verifiable receipts. Sessions are policy-locked; execution requires the external wallet signature. All requests are limited to 64 KiB. Public traffic is limited to 20/min/address and credentials to 120/min/tenant in one process."
+    "version": "1.2.0",
+    "description": "Fork-only adapters to existing services. No production wallet support, tenant orders, USD accounting or cryptographically verifiable receipts. Sessions are policy-locked; execution requires the external wallet signature. All requests are limited to 64 KiB. Public traffic is limited to 20/min/address and credentials to 120/min/tenant in one process."
   },
   "servers": [
     {
@@ -894,6 +894,9 @@
                 "properties": {
                   "policy": {
                     "$ref": "#/components/schemas/PolicyConfiguration"
+                  },
+                  "constraints": {
+                    "$ref": "#/components/schemas/PolicyConstraints"
                   }
                 }
               }
@@ -4665,6 +4668,464 @@
         },
         "description": "Requires scope `sandbox:fund`. Tenant ownership is checked independently."
       }
+    },
+    "/v1/policies/{id}/constraints": {
+      "get": {
+        "operationId": "getPolicyConstraints",
+        "summary": "Read optional daily token/output/protocol constraints",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyConstraintsResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or expired credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope or origin denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State, policy or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Session reference expired or redeemed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Unknown settlement or provider failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Backend unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires scope `policies:read`. Tenant ownership is checked independently.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "updatePolicyConstraints",
+        "summary": "Replace optional constraints and increment policy version; existing basic updates preserve them",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyConstraintsResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or expired credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope or origin denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State, policy or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Session reference expired or redeemed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Unknown settlement or provider failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Backend unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires scope `policies:write`. Tenant ownership is checked independently.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{8,128}$"
+            },
+            "description": "Persisted per tenant/path/key. Do not change keys to retry an ambiguous execution."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "constraints"
+                ],
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "constraints": {
+                    "$ref": "#/components/schemas/PolicyConstraints"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/policies/{id}/spending": {
+      "get": {
+        "operationId": "getPolicySpending",
+        "summary": "Read conservative authorized-input accounting; not actual spend or balances",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicySpending"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or expired credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Scope or origin denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State, policy or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Session reference expired or redeemed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Unknown settlement or provider failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Backend unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires scope `policies:read`. Tenant ownership is checked independently.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -5483,6 +5944,109 @@
           }
         },
         "description": "One admission per session and wallet/fork. UNKNOWN must be inspected, never blindly retried. Test assets have no value and disappear when the private fork resets."
+      },
+      "PolicyConstraints": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "dailyTokenCap": {
+            "type": "object",
+            "description": "Optional exact token-unit daily caps. Empty object disables daily caps. With any entries, omitted inputs cannot be sold.",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9]{1,78}(\\.[0-9]{1,18})?$"
+            }
+          },
+          "allowedOutputTokens": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "Configured symbols or addresses normalized to symbols. Null/omitted permits all configured outputs; [] denies all."
+          },
+          "allowedProtocols": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "Exact executionProviders names, plus WBNB.deposit for wrapping. Null/omitted permits configured providers; [] denies all. Applied to actual routes at draft, simulation and execution."
+          }
+        }
+      },
+      "PolicyConstraintsResource": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "policyId",
+          "policyVersion",
+          "constraints"
+        ],
+        "properties": {
+          "policyId": {
+            "type": "string"
+          },
+          "policyVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "constraints": {
+            "$ref": "#/components/schemas/PolicyConstraints"
+          }
+        }
+      },
+      "PolicySpending": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "policyId",
+          "utcDay",
+          "accounting",
+          "units",
+          "held",
+          "committed",
+          "unresolvedHoldsCarryForward"
+        ],
+        "properties": {
+          "policyId": {
+            "type": "string"
+          },
+          "utcDay": {
+            "type": "string",
+            "format": "date"
+          },
+          "accounting": {
+            "const": "authorized_input_maximum"
+          },
+          "units": {
+            "const": "raw_token_units"
+          },
+          "held": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            }
+          },
+          "committed": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            }
+          },
+          "unresolvedHoldsCarryForward": {
+            "const": true
+          }
+        }
       }
     }
   }

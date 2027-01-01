@@ -6,6 +6,8 @@
 - Scoped app-key creation, paginated metadata and immediate revocation.
 - Guest funding challenges, one-time funding admission and current/reset status.
 - One-time secrets stay out of persisted idempotency responses.
+- Daily token reservations, spending reads and versioned output/provider constraints.
+- Optional immutable constraints at guest-session creation.
 
 
 ## 0.1.0 — 2026-12-30

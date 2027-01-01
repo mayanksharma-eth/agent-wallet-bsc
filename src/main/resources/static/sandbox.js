@@ -8,7 +8,7 @@ const track = name => {
   window.dispatchEvent(new CustomEvent('mandate:analytics', { detail: { name } }));
   if (collectEvents && ['developer_mode_opened', 'sdk_example_copied'].includes(name)) fetch('/v1/analytics/events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event: name }), credentials: 'omit', keepalive: true }).catch(() => {});
 };
-let credential, session, policy;
+let credential, session, policy, constraints;
 let collectEvents = false;
 let fundingEnabled = false, fundingUsed = false, fundingReady = false;
 let walletAddress, currentIntent, lastDecision;
@@ -69,7 +69,8 @@ async function initialize() {
     collectEvents = capabilities.analyticsEnabled === true;
     fundingEnabled = capabilities.supported.includes('session_wallet_funding');
     $('fundingMessage').textContent = fundingEnabled ? 'One funding admission per session and wallet on this fork. The ownership signature grants no trading authority.' : 'Disposable funding is disabled on this backend. Bring your own fork balances.';
-    $('configuration').textContent = JSON.stringify(policy.configuration, null, 2);
+    constraints = (await api('/policies/' + encodeURIComponent(policy.id) + '/constraints')).constraints;
+    $('configuration').textContent = JSON.stringify({ configuration: policy.configuration, constraints }, null, 2);
     $('expires').textContent = 'Expires at ' + new Date(session.expiresAt * 1000).toLocaleTimeString();
     $('rpcUrl').textContent = location.origin + '/rpc';
     for (const id of ['tokenIn', 'tokenOut']) {

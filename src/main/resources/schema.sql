@@ -142,3 +142,14 @@ CREATE TABLE IF NOT EXISTS sandbox_funding (
   fork_block BIGINT NOT NULL, status VARCHAR(16) NOT NULL,
   result CLOB, created_at BIGINT NOT NULL, UNIQUE(wallet,fork_block)
 );
+
+-- Optional constraints preserve the legacy three-field policy configuration wire format.
+ALTER TABLE developer_policies ADD COLUMN IF NOT EXISTS constraints CLOB NOT NULL DEFAULT '{}';
+ALTER TABLE developer_policies ADD COLUMN IF NOT EXISTS raw_caps CLOB NOT NULL DEFAULT '{}';
+CREATE TABLE IF NOT EXISTS developer_spending (
+  intent_id VARCHAR(80) PRIMARY KEY, tenant VARCHAR(128) NOT NULL,
+  policy_id VARCHAR(64) NOT NULL, bucket_day VARCHAR(10) NOT NULL,
+  token VARCHAR(32) NOT NULL, amount_raw VARCHAR(80) NOT NULL,
+  state VARCHAR(16) NOT NULL, created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS developer_spending_policy ON developer_spending(tenant,policy_id,bucket_day,state);

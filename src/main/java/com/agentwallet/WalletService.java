@@ -120,12 +120,16 @@ public class WalletService {
      */
     public SwapDraft draftIntent(String tokenIn, String tokenOut, String amount, int slippageBps, String limit,
                                  boolean allowPartialFill, String wallet) {
+        return draftDeveloperIntent(tokenIn,tokenOut,amount,slippageBps,limit,allowPartialFill,wallet,DeveloperConstraints.unrestricted());
+    }
+    SwapDraft draftDeveloperIntent(String tokenIn,String tokenOut,String amount,int slippageBps,String limit,
+                                  boolean allowPartialFill,String wallet,DeveloperConstraints constraints) {
         String owner = wallet == null || wallet.isBlank() ? null : account(wallet).wallet();
         if ("BNB".equalsIgnoreCase(tokenIn) || SwapIntent.NATIVE.equalsIgnoreCase(tokenIn)) return draftWrap(tokenOut, amount, owner);
         if (slippageBps < 0 || slippageBps > 10_000) throw new IllegalArgumentException("slippageBps must be 0..10000");
         Token in = require(tokenIn), out = require(tokenOut);
         BigInteger amountIn = in.toRaw(amount);
-        Solver solver = solver(in, out, amountIn);
+        Solver solver = solver(in, out, amountIn, constraints);
         quoteRoutes(solver, in, out, amountIn);
         Plan best = solve(solver, in, out, null).orElseThrow(this::noRoute);
         BigInteger minOut = limit != null ? out.toRaw(limit)
@@ -197,14 +201,20 @@ public class WalletService {
     Simulation simulateDeveloper(String tenant, String id) {
         if (developerStore == null) throw new IllegalStateException("Developer storage is not configured");
         var row = developerStore.intent(tenant, id);
-        WalletProperties.Policy boundPolicy = developerStore.activePolicy(row).configuration();
+        var binding=developerStore.activeBinding(row);
+        WalletProperties.Policy boundPolicy = binding.configuration();
         if (!java.util.Set.of("DRAFT", "AUTHORIZED").contains(row.status())) {
             throw new DeveloperApiException(409, "INTENT_STATE", "Intent cannot be simulated after execution admission.");
         }
-        return simulate(row.draft(), boundPolicy);
+        return simulate(row.draft(), boundPolicy, binding.constraints());
     }
 
     private Simulation simulate(SwapDraft d, WalletProperties.Policy boundPolicy) {
+        return simulate(d,boundPolicy,DeveloperConstraints.unrestricted());
+    }
+    private Simulation simulate(SwapDraft d, WalletProperties.Policy boundPolicy,DeveloperConstraints constraints) {
+        var exclusions=constraints.check(props,d.intent().tokenIn(),d.intent().tokenOut(),d.intent().amountIn());
+        if(!exclusions.isEmpty()) return new Simulation(null,d.tokenOut(),d.minOut(),d.route(),exclusions);
         SwapIntent intent = d.intent();
         Chain me = account(d.wallet());
         long now = Instant.now().getEpochSecond();
@@ -227,7 +237,7 @@ public class WalletService {
             if (held.compareTo(intent.amountIn()) < 0) {   // else the router reverts with a bare "STF"
                 return new Simulation(null, d.tokenOut(), d.minOut(), route, List.of("the wallet holds only " + in.format(held) + " " + d.tokenIn()));
             }
-            Solver solver = solver(in, out, intent.amountIn());
+            Solver solver = solver(in, out, intent.amountIn(),constraints);
             Plan plan = Solver.winner(solver.bids(routing(), null)).orElseThrow(this::noRoute);
             reasons = new ArrayList<>(policy.check(intent, plan.amountOut(), now, used));
             if (boundPolicy != null) reasons.addAll(policy.check(boundPolicy, intent, plan.amountOut(), now, used));
@@ -298,14 +308,18 @@ public class WalletService {
             return record(me, intent, "BLOCKED", null, null, null, "signature is malformed: " + e.getMessage());
         }
 
-        WalletProperties.Policy boundPolicy = developerStore == null ? null : developerStore.executionPolicy(intent, me.wallet(), developerAdmission);
+        var binding=developerStore==null?null:developerStore.executionBinding(intent,me.wallet(),developerAdmission);
+        WalletProperties.Policy boundPolicy=binding==null?null:binding.configuration();
+        DeveloperConstraints constraints=binding==null?DeveloperConstraints.unrestricted():binding.constraints();
+        var exclusions=constraints.check(props,intent.tokenIn(),intent.tokenOut(),intent.amountIn());
+        if(!exclusions.isEmpty()) return record(me,intent,"BLOCKED",null,null,null,String.join("; ",exclusions));
         if (SwapIntent.NATIVE.equalsIgnoreCase(intent.tokenIn())) return wrap(me, intent, boundPolicy);
 
         Progress.run("policy", "Fresh quotes from every solver, then token allowlist, per-trade cap, slippage, deadline and nonce");
 
         Token in = props.token(intent.tokenIn()), out = props.token(intent.tokenOut());
         boolean quotable = in != null && out != null && intent.amountIn().signum() > 0;
-        Solver solver = quotable ? solver(in, out, intent.amountIn()) : null;
+        Solver solver = quotable ? solver(in, out, intent.amountIn(),constraints) : null;
         Optional<Plan> best = quotable ? Solver.winner(solver.bids(routing(), null)) : Optional.empty();
         var reasons = new ArrayList<>(policy.check(intent, best.map(Plan::amountOut).orElse(null),
                 Instant.now().getEpochSecond(), store.nonceUsed(intent.nonce())));
@@ -538,7 +552,12 @@ public class WalletService {
     }
 
     private Solver solver(Token in, Token out, BigInteger amountIn) {
-        return new Solver(dexes.routes(in.address(), out.address(), amountIn), amountIn, (r, a) -> dexes.quote(r, in.address(), out.address(), a));
+        return solver(in,out,amountIn,DeveloperConstraints.unrestricted());
+    }
+    private Solver solver(Token in,Token out,BigInteger amountIn,DeveloperConstraints constraints) {
+        var routes=dexes.routes(in.address(),out.address(),amountIn).stream()
+                .filter(r->constraints.allowedProtocols()==null || constraints.allowedProtocols().contains(r.dex().name())).toList();
+        return new Solver(routes, amountIn, (r, a) -> dexes.quote(r, in.address(), out.address(), a));
     }
 
     private String routing() {

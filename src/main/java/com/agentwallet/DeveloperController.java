@@ -98,6 +98,64 @@ public class DeveloperController {
         if(!routing.equals(engine.policy().routing())) throw new IllegalArgumentException("routing must match the server routing: "+engine.policy().routing());
         return engine.validated(new Policy(slippage,caps,routing),routing);
     }
+    private DeveloperConstraints constraints(JsonNode body) {
+        fields(body,"dailyTokenCap","allowedOutputTokens","allowedProtocols");
+        var caps=new LinkedHashMap<String,String>();
+        if(body.has("dailyTokenCap")) {
+            JsonNode node=body.get("dailyTokenCap");
+            if(!node.isObject()) throw new IllegalArgumentException("dailyTokenCap must be an object.");
+            node.fields().forEachRemaining(e->{
+                String symbol="BNB".equalsIgnoreCase(e.getKey())?"BNB":props.symbol(e.getKey());
+                if(symbol==null || !e.getValue().isTextual() || !e.getValue().textValue().matches("[0-9]{1,78}(\\.[0-9]{1,18})?"))
+                    throw new IllegalArgumentException("Daily token caps must be exact non-negative decimal strings for configured tokens.");
+                int decimals="BNB".equals(symbol)?18:props.token(symbol).decimals();
+                java.math.BigInteger raw;
+                try { raw=new java.math.BigDecimal(e.getValue().textValue()).movePointRight(decimals).toBigIntegerExact(); }
+                catch(ArithmeticException e1) { throw new IllegalArgumentException("Daily cap exceeds token precision."); }
+                if(raw.bitLength()>256 || caps.putIfAbsent(symbol,e.getValue().textValue())!=null)
+                    throw new IllegalArgumentException("Duplicate daily cap or amount exceeds uint256.");
+            });
+        }
+        return new DeveloperConstraints(caps,constraintList(body,"allowedOutputTokens",true),constraintList(body,"allowedProtocols",false));
+    }
+    private List<String> constraintList(JsonNode body,String field,boolean token) {
+        if(!body.has(field) || body.get(field).isNull()) return null;
+        JsonNode node=body.get(field);
+        int maximum=token?props.tokens().size():props.dexes().size()+1;
+        if(!node.isArray() || node.size()>maximum) throw new IllegalArgumentException(field+" must be a bounded array or null.");
+        var result=new ArrayList<String>();
+        for(var value:node) {
+            String name=value.isTextual()?(token?props.symbol(value.textValue()):value.textValue()):null;
+            if(name==null || (!token && !"WBNB.deposit".equals(name) && props.dexes().stream().noneMatch(d->d.name().equals(name))) || result.contains(name))
+                throw new IllegalArgumentException("Unknown or duplicate entry in "+field+".");
+            result.add(name);
+        }
+        return result;
+    }
+    private List<String> extraPreflight(String tenant,PolicyView p,JsonNode request) {
+        String in=text(request,"tokenIn");
+        var token="BNB".equalsIgnoreCase(in)?new WalletProperties.Token(SwapIntent.NATIVE,18):props.token(in);
+        if(token==null) return List.of();
+        var reasons=new ArrayList<>(store.constraints(tenant,p.id()).check(props,token.address(),text(request,"tokenOut"),token.toRaw(amount(request))));
+        reasons.addAll(store.budgetReasons(tenant,p.id(),"BNB".equalsIgnoreCase(in)?"BNB":props.symbol(in),token.toRaw(amount(request))));
+        return reasons;
+    }
+    @GetMapping("/policies/{id}/constraints") public Object getConstraints(@PathVariable String id,HttpServletRequest r) {
+        return store.constraintsView(principal(r,"policies:read").tenant(),id);
+    }
+    @PatchMapping("/policies/{id}/constraints") public Object updateConstraints(@PathVariable String id,@RequestBody JsonNode body,HttpServletRequest r) {
+        fields(body,"version","constraints"); int version=version(body); var constraints=constraints(body.get("constraints"));
+        return write(r,"policies:write",body,()->store.updateConstraints(principal(r,"policies:write").tenant(),id,version,constraints,rawCaps(constraints)));
+    }
+    private Map<String,String> rawCaps(DeveloperConstraints constraints) {
+        var rawCaps=new LinkedHashMap<String,String>();
+        constraints.dailyTokenCap().forEach((token,cap)->rawCaps.put(token,new java.math.BigDecimal(cap)
+                .movePointRight("BNB".equals(token)?18:props.token(token).decimals()).toBigIntegerExact().toString()));
+        return rawCaps;
+    }
+    @GetMapping("/policies/{id}/spending") public Object spending(@PathVariable String id,HttpServletRequest r) {
+        return store.spendingView(principal(r,"policies:read").tenant(),id);
+    }
     private PolicyView active(String tenant,String id) {
         PolicyView p=store.policy(tenant,id);
         if(p.revoked()) throw new DeveloperApiException(409,"POLICY_REVOKED","This policy was revoked.");
@@ -133,8 +191,8 @@ public class DeveloperController {
     @GetMapping("/health") public Map<String,Object> health() { return Map.of("status","ok","version","v1","environment","sandbox","chainReadiness","not_checked"); }
     @GetMapping("/networks") public Map<String,Object> networks() { return Map.of("networks",List.of(Map.of("chainId",props.chainId(),"name","Local BSC fork","production",false))); }
     @GetMapping("/capabilities") public Map<String,Object> capabilities() {
-        var supported=new ArrayList<>(List.of("isolated_policy_sessions","token_unit_caps","slippage_limits","policy_evaluation","external_wallet_swap_intents","simulation","execution_records","developer_wallet_signin","developer_credentials"));
-        var unavailable=new ArrayList<>(List.of("usd_limits","daily_limits","tenant_orders","production_execution","contract_enforced_swap_policies","safe","privy","cow_protocol"));
+        var supported=new ArrayList<>(List.of("isolated_policy_sessions","token_unit_caps","slippage_limits","policy_evaluation","external_wallet_swap_intents","simulation","execution_records","developer_wallet_signin","developer_credentials","daily_token_limits","output_token_restrictions","protocol_restrictions"));
+        var unavailable=new ArrayList<>(List.of("usd_limits","tenant_orders","production_execution","contract_enforced_swap_policies","safe","privy","cow_protocol"));
         if(access!=null && access.fundingEnabled()) supported.add("session_wallet_funding");else unavailable.add("session_wallet_funding");
         return Map.of("environment","sandbox","chainId",props.chainId(),"policyEnforcement","application", "walletAuthorization","external_eip712_signature",
                 "supported",supported,"unavailable",unavailable,
@@ -143,8 +201,9 @@ public class DeveloperController {
     }
     @GetMapping(value="/openapi.json",produces="application/json") public ClassPathResource openapi() { return new ClassPathResource("static/developer-openapi.json"); }
     @PostMapping("/sandbox/sessions") public Map<String,Object> session(@RequestBody JsonNode body,HttpServletRequest r) {
-        requireFork(); fields(body,"policy");
-        var handoff=store.createSession(configuration(body.get("policy")));
+        requireFork(); fields(body,"policy","constraints");
+        var constraints=body.has("constraints")?constraints(body.get("constraints")):DeveloperConstraints.unrestricted();
+        var handoff=store.createSession(configuration(body.get("policy")),constraints,rawCaps(constraints));
         count(r,"sandbox_session_created");
         return Map.of("session",handoff.session(),"redirectUrl",sandboxUrl+"/sandbox.html#session="+handoff.reference(),"referenceExpiresIn",300,"mode","policy_locked");
     }
@@ -167,7 +226,8 @@ public class DeveloperController {
     }
     @PostMapping("/policies/{id}/evaluate") public Map<String,Object> evaluate(@PathVariable String id,@RequestBody JsonNode body,HttpServletRequest r) {
         fields(body,"intent"); var p=active(principal(r,"policies:evaluate").tenant(),id);
-        List<String> reasons=preflight(p.configuration(),body.get("intent"));
+        var reasons=new ArrayList<>(preflight(p.configuration(),body.get("intent")));
+        reasons.addAll(extraPreflight(principal(r,"policies:evaluate").tenant(),p,body.get("intent")));
         count(r,"policy_evaluated"); if(!reasons.isEmpty()) first(r,principal(r,"policies:evaluate").tenant(),"first_policy_rejection");
         return Map.of("policyId",p.id(),"policyVersion",p.version(),"allowed",reasons.isEmpty(),"reasons",reasons,"stage","preflight",
                 "enforcement","application","marketQuoteChecked",false,"walletAuthorizationRequired",true);
@@ -182,9 +242,9 @@ public class DeveloperController {
                     || address.equalsIgnoreCase(org.web3j.crypto.Credentials.create(props.orders().solverKey()).getAddress()))
                 throw new IllegalArgumentException("Use an external wallet address; the shared demo and solver wallets are unavailable through v1.");
             var request=body.get("intent");
-            var reasons=new ArrayList<>(preflight(p.configuration(),request)); reasons.addAll(preflight(engine.policy(),request));
+            var reasons=new ArrayList<>(preflight(p.configuration(),request)); reasons.addAll(preflight(engine.policy(),request)); reasons.addAll(extraPreflight(owner.tenant(),p,request));
             if(!reasons.isEmpty()) throw new DeveloperApiException(409,"POLICY_REJECTED",String.join("; ",reasons));
-            var d=wallet.draftIntent(text(request,"tokenIn"),text(request,"tokenOut"),amount(request),integer(request,"slippageBps",p.configuration().maxSlippageBps()),null,false,address);
+            var d=wallet.draftDeveloperIntent(text(request,"tokenIn"),text(request,"tokenOut"),amount(request),integer(request,"slippageBps",p.configuration().maxSlippageBps()),null,false,address,store.constraints(owner.tenant(),p.id()));
             store.insertIntent(owner.tenant(),p,d);
             return view(store.intent(owner.tenant(),d.id()));
         });

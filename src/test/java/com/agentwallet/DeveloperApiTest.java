@@ -29,11 +29,11 @@ class DeveloperApiTest {
     static final String POLICY="{\"maxSlippageBps\":50,\"perTradeCap\":{\"WBNB\":\"1\",\"BNB\":\"1\"},\"routing\":\"best\"}";
     static final String REQUEST="{\"action\":\"swap\",\"tokenIn\":\"WBNB\",\"tokenOut\":\"USDT\",\"amount\":\"2\",\"slippageBps\":30}";
     final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
-    MockMvc api; DeveloperStore store; JdbcClient db; PolicyEngine engine; WalletService wallet; Chain chain,visitor;
+    MockMvc api; DeveloperStore store; JdbcClient db; org.springframework.jdbc.datasource.DataSourceTransactionManager manager; PolicyEngine engine; WalletService wallet; Chain chain,visitor;
     @BeforeEach void setup() throws Exception {
         var ds=new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1");
         new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(ds);
-        db=JdbcClient.create(ds); store=new DeveloperStore(db,json); engine=new PolicyEngine(props());
+        manager=new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds); db=JdbcClient.create(ds); store=new DeveloperStore(db,json,manager); engine=new PolicyEngine(props());
         chain=mock(Chain.class,withSettings().mockMaker(org.mockito.MockMakers.SUBCLASS)); visitor=mock(Chain.class,withSettings().mockMaker(org.mockito.MockMakers.SUBCLASS));
         when(chain.wallet()).thenReturn(ANVIL0); when(chain.as(anyString())).thenReturn(visitor); when(visitor.wallet()).thenReturn(VISITOR);
         when(visitor.simulate(anyString(),anyString(),any())).thenReturn(Optional.empty());
@@ -106,7 +106,7 @@ class DeveloperApiTest {
         String id = draft(policy());
         var persisted = store.intent("tenant_a",id).draft();
         var restarted = new WalletService(props(),chain,null,new IntentSigner(31337,Credentials.create(ANVIL0_KEY)),engine,new Store(db));
-        restarted.developerStore(new DeveloperStore(db,json));
+        restarted.developerStore(new DeveloperStore(db,json,manager));
         assertThat(restarted.simulateDeveloper("tenant_a",id).reasons()).isEmpty();
         assertThat(store.intent("tenant_a",id).draft()).isEqualTo(persisted);
         assertThat(store.intent("tenant_a",id).status()).isEqualTo("DRAFT");
@@ -154,7 +154,7 @@ class DeveloperApiTest {
         assertThat(replay).isEqualTo(first);
         response(postJson("/v1/policies",POLICY.replace("50","40"),"alpha","persistent-key"),409);
         assertThat(db.sql("SELECT count(*) FROM developer_policies").query(Integer.class).single()).isEqualTo(1);
-        var reopened=new DeveloperStore(db,json);
+        var reopened=new DeveloperStore(db,json,manager);
         var value=reopened.idempotent("tenant_a","/v1/policies","persistent-key",json.readTree(POLICY),()->{ throw new AssertionError("must not run again"); });
         assertThat((JsonNode) json.valueToTree(value)).isEqualTo(first);
     }
@@ -210,7 +210,7 @@ class DeveloperApiTest {
         mined.setStatus("0x1"); mined.setLogs(List.of()); mined.setBlockNumber("0x10"); mined.setGasUsed("0x5208");
         when(visitor.send(anyString(),anyString(),any())).thenAnswer(call -> {
             Chain.observedSubmission(hash,VISITOR,WBNB,"0xd0e30db0");
-            var journal=new DeveloperStore(db,json).intent("tenant_a",id);
+            var journal=new DeveloperStore(db,json,manager).intent("tenant_a",id);
             assertThat(journal.status()).isEqualTo("EXECUTING");
             assertThat(json.readTree(journal.execution()).at("/chainEvidence/transactions/0/transactionHash").asText()).isEqualTo(hash);
             Chain.observedReceipt(mined);
@@ -280,4 +280,122 @@ class DeveloperApiTest {
         assertThat(trade.status()).isEqualTo("BLOCKED"); assertThat(trade.reasons()).contains("cap of 0.5");
         verify(visitor,never()).send(anyString(),anyString(),any());
     }
+    JsonNode setConstraints(String policyId,int version,String constraints,String token,int expected) throws Exception {
+        return response(patch("/v1/policies/"+policyId+"/constraints").contentType("application/json")
+                .content("{\"version\":"+version+",\"constraints\":"+constraints+"}")
+                .header("Authorization","Bearer "+token).header("Idempotency-Key",UUID.randomUUID().toString()),expected);
+    }
+    @Test void constraintChangesInvalidateSignaturesAndLegacyConfigurationUpdatesPreserveConstraints() throws Exception {
+        String p=policy(), old=draft(p); authorize(old);
+        var limits=setConstraints(p,1,"{\"dailyTokenCap\":{\"BNB\":\"1.5\"},\"allowedOutputTokens\":[\"WBNB\"],\"allowedProtocols\":[\"WBNB.deposit\"]}","alpha",200);
+        assertThat(limits.get("policyVersion").asInt()).isEqualTo(2);
+        response(postJson("/v1/intents/"+old+"/execute","{}","alpha","stale-constraints"),409);
+        response(get("/v1/policies/"+p+"/constraints").header("Authorization","Bearer beta"),404);
+        setConstraints(p,2,"{}","read",403);
+        setConstraints(p,1,"{}","alpha",409);
+        response(patch("/v1/policies/"+p).contentType("application/json").content("{\"version\":2,\"configuration\":"+POLICY+"}")
+                .header("Authorization","Bearer alpha").header("Idempotency-Key","legacy-policy-update"),200);
+        var retained=response(get("/v1/policies/"+p+"/constraints").header("Authorization","Bearer alpha"),200);
+        assertThat(retained.at("/constraints/dailyTokenCap/BNB").asText()).isEqualTo("1.5");
+        assertThat(retained.get("policyVersion").asInt()).isEqualTo(3);
+        var legacy=response(get("/v1/policies/"+p).header("Authorization","Bearer alpha"),200);
+        assertThat(legacy.get("configuration").size()).isEqualTo(3);
+    }
+    @Test void dailyAdmissionIsAtomicAcrossStoreInstancesAndUnknownHoldsSurviveRestartAndMidnight() throws Exception {
+        String p=policy();setConstraints(p,1,"{\"dailyTokenCap\":{\"BNB\":\"1.5\"}}","alpha",200);
+        String a=draft(p),b=draft(p);authorize(a);authorize(b);
+        var reopened=new DeveloperStore(db,json,manager);var gate=new java.util.concurrent.CountDownLatch(1);
+        try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var results=new ArrayList<java.util.concurrent.Future<String>>();
+            for(String id:List.of(a,b)) results.add(pool.submit(()->{gate.await();try { reopened.start(reopened.intent("tenant_a",id));return "admitted"; }
+                catch(DeveloperApiException e) {return e.code;} }));
+            gate.countDown();
+            assertThat(List.of(results.get(0).get(10,java.util.concurrent.TimeUnit.SECONDS),results.get(1).get(10,java.util.concurrent.TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder("admitted","DAILY_LIMIT");
+        }
+        String admitted="EXECUTING".equals(store.intent("tenant_a",a).status())?a:b;
+        String waiting=admitted.equals(a)?b:a;
+        store.finish(store.intent("tenant_a",admitted),"UNKNOWN",Map.of("settlementStatus","UNKNOWN"));
+        db.sql("UPDATE developer_spending SET bucket_day='2000-01-01' WHERE intent_id=?").param(admitted).update();
+        assertThatThrownBy(()->new DeveloperStore(db,json,manager).start(store.intent("tenant_a",waiting))).hasMessageContaining("Daily token budget");
+        assertThat(store.intent("tenant_a",waiting).status()).isEqualTo("AUTHORIZED");
+        var ledger=response(get("/v1/policies/"+p+"/spending").header("Authorization","Bearer alpha"),200);
+        assertThat(ledger.at("/held/BNB").asText()).isEqualTo(ONE.toString());
+        assertThat(ledger.at("/committed/BNB").isMissingNode()).isTrue();
+        response(get("/v1/policies/"+p+"/spending").header("Authorization","Bearer beta"),404);
+        assertThat(db.sql("SELECT count(*) FROM developer_spending").query(Integer.class).single()).isEqualTo(1);
+    }
+    @Test void blockedAdmissionReleasesBudgetAndFilledAdmissionCountsTheFullAuthorizedInput() throws Exception {
+        String p=policy();setConstraints(p,1,"{\"dailyTokenCap\":{\"BNB\":\"1\"}}","alpha",200);
+        String a=draft(p),b=draft(p);authorize(a);authorize(b);
+        store.start(store.intent("tenant_a",a));store.finish(store.intent("tenant_a",a),"BLOCKED",Map.of());
+        store.start(store.intent("tenant_a",b));store.finish(store.intent("tenant_a",b),"PARTIAL",Map.of());
+        var ledger=response(get("/v1/policies/"+p+"/spending").header("Authorization","Bearer alpha"),200);
+        assertThat(ledger.at("/held").size()).isZero();
+        assertThat(ledger.at("/committed/BNB").asText()).isEqualTo(ONE.toString());
+        var decision=response(postJson("/v1/policies/"+p+"/evaluate","{\"intent\":{\"action\":\"wrap\",\"tokenIn\":\"BNB\",\"tokenOut\":\"WBNB\",\"amount\":\"0.1\"}}","alpha",null),200);
+        assertThat(decision.get("allowed").asBoolean()).isFalse();
+        assertThat(decision.get("reasons").toString()).contains("Daily token budget");
+        // A policy version bump does not reset the policy's accumulated spending.
+        setConstraints(p,2,"{\"dailyTokenCap\":{\"BNB\":\"1\"}}","alpha",200);
+        assertThat(store.spendingView("tenant_a",p).get("committed")).isEqualTo(Map.of("BNB",ONE.toString()));
+    }
+    @Test void constraintValidationRejectsUnknownsAndEmptyAllowlistsDenyTheAction() throws Exception {
+        String p=policy();
+        for(String bad:List.of("{\"dailyLimitUSD\":\"10\"}","{\"dailyTokenCap\":{\"XYZ\":\"1\"}}","{\"dailyTokenCap\":{\"BNB\":1}}",
+                "{\"allowedProtocols\":[\"arbitrary router\"]}","{\"allowedOutputTokens\":[\"WBNB\",\"wbnb\"]}")) setConstraints(p,1,bad,"alpha",400);
+        setConstraints(p,1,"{\"allowedOutputTokens\":[]}","alpha",200);
+        var decision=response(postJson("/v1/policies/"+p+"/evaluate","{\"intent\":{\"action\":\"wrap\",\"tokenIn\":\"BNB\",\"tokenOut\":\"WBNB\",\"amount\":\"1\"}}","alpha",null),200);
+        assertThat(decision.get("allowed").asBoolean()).isFalse();
+        assertThat(decision.get("reasons").toString()).contains("allowedOutputTokens");
+        setConstraints(p,2,"{\"allowedProtocols\":[]}","alpha",200);
+        decision=response(postJson("/v1/policies/"+p+"/evaluate","{\"intent\":{\"action\":\"wrap\",\"tokenIn\":\"BNB\",\"tokenOut\":\"WBNB\",\"amount\":\"1\"}}","alpha",null),200);
+        assertThat(decision.get("reasons").toString()).contains("Wrapping is excluded");
+    }
+    @Test void protocolRestrictionsFilterActualQuotesAndSimulationCalldata() throws Exception {
+        var dex=mock(Dexes.class,withSettings().mockMaker(org.mockito.MockMakers.SUBCLASS));
+        var allowed=new Dexes.Route(props().dexes().get(1),0);
+        var excluded=new Dexes.Route(props().dexes().get(3),0);
+        when(dex.routes(eq(WBNB),eq(USDT),any())).thenReturn(List.of(allowed,excluded));
+        when(dex.quote(eq(allowed),anyString(),anyString(),any())).thenAnswer(call->call.<BigInteger>getArgument(3));
+        when(dex.quote(eq(excluded),anyString(),anyString(),any())).thenAnswer(call->call.<BigInteger>getArgument(3).multiply(BigInteger.TWO));
+        when(chain.call(anyString(),any(),any())).thenReturn(Optional.of(List.of(new org.web3j.abi.datatypes.generated.Uint256(ONE.multiply(BigInteger.TEN)))));
+        when(visitor.simulate(anyString(),anyString())).thenReturn(Optional.empty());
+        var mined=new TransactionReceipt();mined.setTransactionHash("0x"+"b".repeat(64));mined.setLogs(List.of());mined.setBlockNumber("0x1");mined.setGasUsed("0x5208");
+        when(visitor.send(anyString(),anyString())).thenReturn(mined);
+        when(dex.swapCalldata(eq(allowed),anyString(),anyString(),any(),any(),anyLong(),anyString())).thenReturn("0x12345678");
+        var restricted=new WalletService(props(),chain,dex,new IntentSigner(31337,Credentials.create(ANVIL0_KEY)),engine,new Store(db));restricted.developerStore(store);
+        String p=policy();setConstraints(p,1,"{\"allowedProtocols\":[\"PancakeSwap V2\"],\"allowedOutputTokens\":[\"USDT\"]}","alpha",200);
+        var policy=store.policy("tenant_a",p);
+        var draft=restricted.draftDeveloperIntent("WBNB","USDT","1",50,null,false,VISITOR,store.constraints("tenant_a",p));
+        assertThat(draft.route()).isEqualTo(allowed.label());
+        assertThat(draft.quotedOut()).isEqualTo("1 USDT");
+        store.insertIntent("tenant_a",policy,draft);
+        var simulation=restricted.simulateDeveloper("tenant_a",draft.id());
+        assertThat(simulation.route()).isEqualTo(allowed.label());
+        verify(dex,never()).quote(eq(excluded),anyString(),anyString(),any());
+        verify(visitor).dryRun(eq(List.of(WBNB,allowed.router())),anyList(),eq(BigInteger.ZERO),eq(USDT));
+        // Admission uses the same filter when it requotes for the actual execution.
+        String signature=new IntentSigner(31337,Credentials.create(VISITOR_KEY)).sign(draft.intent());
+        store.authorize(store.intent("tenant_a",draft.id()),signature);store.start(store.intent("tenant_a",draft.id()));
+        restricted.executeDeveloper(draft.intent(),signature,VISITOR);
+        verify(dex,never()).quote(eq(excluded),anyString(),anyString(),any());
+        verify(visitor,never()).send(eq(excluded.router()),anyString());
+        verify(visitor).send(eq(allowed.router()),eq("0x12345678"));
+    }
+
+    @Test void upgradeBackfillsHistoricalAdmissionsOnceAndNeverDropsAnUnknownHold() throws Exception {
+        String p=policy(),a=draft(p),b=draft(p);authorize(a);authorize(b);
+        store.start(store.intent("tenant_a",a));store.finish(store.intent("tenant_a",a),"FILLED",Map.of());
+        store.start(store.intent("tenant_a",b));store.finish(store.intent("tenant_a",b),"UNKNOWN",Map.of());
+        db.sql("DELETE FROM developer_spending").update();
+        new DeveloperStore(db,json,manager).backfillSpending();
+        new DeveloperStore(db,json,manager).backfillSpending();
+        assertThat(db.sql("SELECT count(*) FROM developer_spending").query(Integer.class).single()).isEqualTo(2);
+        assertThat(store.spendingView("tenant_a",p).get("held")).isEqualTo(Map.of("BNB",ONE.toString()));
+        assertThat(store.spendingView("tenant_a",p).get("committed")).isEqualTo(Map.of("BNB",ONE.toString()));
+        setConstraints(p,1,"{\"dailyTokenCap\":{\"BNB\":\"2\"}}","alpha",200);
+        assertThat(store.budgetReasons("tenant_a",p,"BNB",BigInteger.ONE)).isNotEmpty();
+    }
+
 }

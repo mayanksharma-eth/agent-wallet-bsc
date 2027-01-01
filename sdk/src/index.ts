@@ -10,6 +10,18 @@ export interface Policy {
   revoked: boolean;
   configuration: PolicyConfiguration;
 }
+/** Optional application constraints. Null allowlists are unrestricted; empty arrays deny all. */
+export interface PolicyConstraints {
+  dailyTokenCap?: Record<string, string>;
+  allowedOutputTokens?: string[] | null;
+  allowedProtocols?: string[] | null;
+}
+export interface PolicyConstraintsResource { policyId: string; policyVersion: number; constraints: PolicyConstraints }
+/** Conservative maximum authorized input, not a measured wallet balance or actual input-spent total. */
+export interface PolicySpending {
+  policyId: string; utcDay: string; accounting: "authorized_input_maximum"; units: "raw_token_units";
+  held: Record<string, string>; committed: Record<string, string>; unresolvedHoldsCarryForward: true;
+}
 export interface Intent {
   action: "swap" | "wrap";
   tokenIn: string;
@@ -140,6 +152,44 @@ function config(input: PolicyConfiguration): PolicyConfiguration {
   for (const [token, amount] of Object.entries(input.perTradeCap)) { if (!token || token.length > 42) invalid("Invalid token"); decimal(amount, token); }
   if (input.routing !== undefined && !["best", "split", "competition"].includes(input.routing)) invalid("Unsupported routing");
   return input;
+}
+function constraints(input: PolicyConstraints): PolicyConstraints {
+  const v = record(input);
+  if (Object.keys(v).some(k => !["dailyTokenCap", "allowedOutputTokens", "allowedProtocols"].includes(k))) invalid("Unsupported constraint field");
+  const result: PolicyConstraints = { dailyTokenCap: {}, allowedOutputTokens: null, allowedProtocols: null };
+  if (v.dailyTokenCap !== undefined) {
+    const caps = record(v.dailyTokenCap);
+    if (Object.keys(caps).length > 64) invalid("Too many daily caps");
+    for (const [token, amount] of Object.entries(caps)) {
+      if (!token || token.length > 42) invalid("Invalid daily cap token"); decimal(amount, token);
+      Object.defineProperty(result.dailyTokenCap!, token, { value: amount, enumerable: true });
+    }
+  }
+  for (const field of ["allowedOutputTokens", "allowedProtocols"] as const) {
+    if (v[field] === undefined || v[field] === null) continue;
+    const values = stringArray(v[field]);
+    if (values.length > 64 || new Set(values).size !== values.length || values.some(x => !x || x.length > 80)) invalid("Invalid or duplicate constraint allowlist entry");
+    result[field] = [...values];
+  }
+  return result;
+}
+function constraintsResource(value: unknown): PolicyConstraintsResource {
+  const v = record(value), version = requireInteger(v.policyVersion);
+  if (version < 1) throw new MandateError("Invalid policy version", "INVALID_RESPONSE");
+  return { policyId: requireString(v.policyId), policyVersion: version, constraints: constraints(record(v.constraints)) };
+}
+function spending(value: unknown): PolicySpending {
+  const v = record(value);
+  if (v.accounting !== "authorized_input_maximum" || v.units !== "raw_token_units" || v.unresolvedHoldsCarryForward !== true || !/^\d{4}-\d{2}-\d{2}$/.test(requireString(v.utcDay))) throw new MandateError("Unsupported spending accounting", "INVALID_RESPONSE");
+  const amounts = (value: unknown): Record<string, string> => {
+    const result: Record<string, string> = {};
+    for (const [token, raw] of Object.entries(record(value))) {
+      if (typeof raw !== "string" || !/^[0-9]+$/.test(raw)) throw new MandateError("Spending must use exact raw-unit strings", "INVALID_RESPONSE");
+      Object.defineProperty(result, token, { value: raw, enumerable: true });
+    }
+    return result;
+  };
+  return { policyId: requireString(v.policyId), utcDay: v.utcDay as string, accounting: "authorized_input_maximum", units: "raw_token_units", held: amounts(v.held), committed: amounts(v.committed), unresolvedHoldsCarryForward: true };
 }
 function intent<T extends EvaluationIntent>(input: T, evaluation = false): T {
   if (!input || !(evaluation ? ["swap", "wrap", "transfer"] : ["swap", "wrap"]).includes(input.action) || typeof input.tokenIn !== "string" || typeof input.tokenOut !== "string") invalid("Invalid intent");
@@ -355,6 +405,12 @@ export class Mandate {
   readonly policies = {
     create: (input: PolicyConfiguration, options?: MutationOptions): Promise<Policy> => this.request("POST", "/policies", config(input), policy, options),
     get: (id: string): Promise<Policy> => this.request("GET", `/policies/${identifier(id)}`, undefined, policy),
+    constraints: (id: string): Promise<PolicyConstraintsResource> => this.request("GET", `/policies/${identifier(id)}/constraints`, undefined, constraintsResource),
+    updateConstraints: (id: string, version: number, input: PolicyConstraints, options?: MutationOptions): Promise<PolicyConstraintsResource> => {
+      if (!Number.isSafeInteger(version) || version < 1) invalid("version must be a positive integer");
+      return this.request("PATCH", `/policies/${identifier(id)}/constraints`, { version, constraints: constraints(input) }, constraintsResource, options);
+    },
+    spending: (id: string): Promise<PolicySpending> => this.request("GET", `/policies/${identifier(id)}/spending`, undefined, spending),
     update: (id: string, version: number, configuration: PolicyConfiguration, options?: MutationOptions): Promise<Policy> => {
       if (!Number.isSafeInteger(version) || version < 1) invalid("version must be a positive integer");
       return this.request("PATCH", `/policies/${identifier(id)}`, { version, configuration: config(configuration) }, policy, options);
@@ -408,7 +464,7 @@ export class Mandate {
     fundingChallenge: (wallet: string): Promise<OwnershipChallenge> => this.request("POST", "/sandbox/funding/challenge", { wallet: externalAddress(wallet) }, ownershipChallenge),
     fund: (challengeId: string, signature: string, options?: MutationOptions): Promise<FundingStatus> => this.request("POST", "/sandbox/funding", { challengeId: identifier(challengeId), signature: ownershipSignature(signature) }, fundingStatus, options),
     fundingStatus: (): Promise<FundingStatus> => this.request("GET", "/sandbox/funding", undefined, fundingStatus),
-    createSession: (configuration: PolicyConfiguration): Promise<{ session: Session; redirectUrl: string; referenceExpiresIn: number; mode: "policy_locked" }> => this.request("POST", "/sandbox/sessions", { policy: config(configuration) }, value => {
+    createSession: (configuration: PolicyConfiguration, options: { constraints?: PolicyConstraints } = {}): Promise<{ session: Session; redirectUrl: string; referenceExpiresIn: number; mode: "policy_locked" }> => this.request("POST", "/sandbox/sessions", { policy: config(configuration), ...(options.constraints === undefined ? {} : { constraints: constraints(options.constraints) }) }, value => {
       const v = record(value);
       if (v.mode !== "policy_locked") throw new MandateError("Unsupported session mode", "INVALID_RESPONSE");
       const url = new URL(requireString(v.redirectUrl));
