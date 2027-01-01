@@ -73,14 +73,43 @@ local development can override it. Existing email-provider settings are preserve
 
 ## Remaining availability boundaries
 
-This is a public **fork sandbox**, not mainnet execution infrastructure. New guest
-sessions have no automatically funded wallet. Execution requires a chain-31337
-external address with test balances and its explicit signature. The original
+This is a public **fork sandbox**, not mainnet execution infrastructure. Guest sessions can now create a disposable browser wallet or connect an
+external EOA and request ownership-proven fork funding. Every financial intent
+still requires a separate explicit signature. The original
 shared trading demo remains available separately.
 
 The SDK is published as `mandate-fund-sdk@0.1.0`; registry installation and the
 public guest quickstart were verified. Source remains available to build locally.
-Persistent developer credentials still require operator provisioning; the public
-playground uses short-lived, policy-locked guest credentials. Aggregate analytics
+Developer app keys now support wallet ownership sign-in and self-service scoped
+creation/revocation. The public playground uses policy-locked guest credentials. Aggregate analytics
 remain disabled. Tenant orders, USD/daily limits, Safe, Privy and CoW adapters are
 not implemented. See [DELIVERY.md](DELIVERY.md) for the full limitations.
+
+
+## Onboarding follow-up — 2027-01-01
+
+Backend `c8ddd9ae3366553cbcfecc5ced9e5c465038bf83` was deployed with a consistent
+H2 backup and rollback image. Public funding, EOA ownership sign-in and scoped
+key management are enabled. The private fork, keeper and Cloudflare tunnel kept
+running. A temporary workstation-only SSH ingress rule was removed after use;
+no credential was rotated and the original network rules were preserved.
+
+All 76 Java tests passed, SDK source/example checks and 15 offline tests passed,
+and five browser-wallet tests passed. The two optional SDK integrations were
+not counted as offline passes. CI passed on Node 20, 22 and 24 and rebuilt the
+self-hosted wallet bundle reproducibly. Landing lint, 20 tests and production
+build passed; Vercel deployed `9fb3c10a402d5913226622fff1117df361f19f58`.
+
+The public onboarding check verified sign-in proof replay refusal, scoped app-key
+use, metadata without secrets, immediate revocation, management sign-out, isolated
+funding with actual receipts, funding admission replay/refusal, and separately
+signed wrap and swap settlement with exact gas evidence. A second check ran the
+actual compiled browser-wallet bundle against the public API and settled a funded
+swap. It used a browser-like JS context with explicit test approval callbacks;
+this is not a DOM/mobile test. Native browser review was paused when the user
+was actively using Chrome.
+
+See [onboarding verification](onboarding-public-verification.json),
+[compiled-wallet verification](browser-wallet-public-verification.json), and
+[the account/funding guide](ONBOARDING.md). The matching SDK additions are in
+source 0.2; npm 0.1.0 remains the verified published package until the next release.

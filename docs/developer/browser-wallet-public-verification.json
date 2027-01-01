@@ -1,0 +1,15 @@
+{
+  "testedAt": "2027-01-01T06:47:33.188Z",
+  "origin": "https://demo.mandate.fund",
+  "signingImplementation": "actual self-hosted browser bundle executed in a browser-like JS context; no DOM/UI claim",
+  "wallet": "0xA01BB84bD75dBEF1BDf0aAB96f5d646cfD4a7e47",
+  "explicitTestApprovals": 2,
+  "funding": "FUNDED",
+  "execution": "FILLED",
+  "actualOutput": "4.631643359685312226",
+  "gasUsed": "170684",
+  "transactions": [
+    "0xdd29b84d84af24de782095a92efe89e1127aa89b7f570e654dd799fbe43f048f",
+    "0xab5efc67485f33104aa147af992e2290bfe09fc15beb1ce0fdbf4a1c9a0592d3"
+  ]
+}
