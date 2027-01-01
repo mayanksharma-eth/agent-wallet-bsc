@@ -1,6 +1,6 @@
 # SDK release procedure
 
-The release is `mandate-fund-sdk@0.2.0`. The owner authorized publication and
+The release is `mandate-fund-sdk@0.3.0`. The owner authorized publication and
 selected a Mandate-only install name. Registry authentication is performed using
 the existing maintainer account. Check `npm whoami`, 2FA readiness and registry
 name availability before publishing any new package/version.
@@ -32,7 +32,7 @@ are excluded. CI verifies this boundary on Node 20, 22 and 24.
 npm login --auth-type=web --registry=https://registry.npmjs.org/
 npm whoami --registry=https://registry.npmjs.org/
 npm view mandate-fund-sdk versions --json --registry=https://registry.npmjs.org/
-npm publish /path/to/private/release-directory/mandate-fund-sdk-0.2.0.tgz --access public --registry=https://registry.npmjs.org/
+npm publish /path/to/private/release-directory/mandate-fund-sdk-0.3.0.tgz --access public --registry=https://registry.npmjs.org/
 ```
 
 Complete npm's browser or second-factor steps directly. Never paste credentials
@@ -44,9 +44,9 @@ do not assume it can be replaced; changes require a new version.
 
 ## Verify before announcing availability
 
-1. Confirm `npm view mandate-fund-sdk@0.2.0 version dist.integrity --json` matches the
+1. Confirm `npm view mandate-fund-sdk@0.3.0 version dist.integrity --json` matches the
    version and integrity of the tested tarball.
-2. Install `mandate-fund-sdk@0.2.0` from npm in a new consumer directory with
+2. Install `mandate-fund-sdk@0.3.0` from npm in a new consumer directory with
    `--ignore-scripts`, and run the guest quickstart against the public backend.
 3. Publish the GitHub release and attach the tested tarball/checksums. Record the
    source commit and npm package URL.

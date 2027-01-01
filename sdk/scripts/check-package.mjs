@@ -27,7 +27,11 @@ try {
   assert.equal(installed.publishConfig.access, 'public'); assert.equal(installed.types, './dist/index.d.ts');
   assert.deepEqual(installed.dependencies ?? {}, {});
   writeFileSync(join(scratch, 'consumer.ts'), `
-import { Mandate, MandateError, type PolicyConfiguration, type PolicyConstraints, type PolicySpending, type WalletAdapter } from '${manifest.name}';
+import { Mandate, MandateError, createEip1193Adapter, createPrivyAdapter, type Eip1193Provider, type ProviderWalletAdapter, type PolicyConfiguration, type PolicyConstraints, type PolicySpending, type WalletAdapter } from '${manifest.name}';
+declare const supplied: Eip1193Provider;
+const providerAdapter: ProviderWalletAdapter = createEip1193Adapter(supplied, {origin: 'https://demo.mandate.fund'});
+const privyAdapter: Promise<ProviderWalletAdapter> = createPrivyAdapter({getEthereumProvider: async () => supplied});
+void providerAdapter; void privyAdapter;
 const configuration: PolicyConfiguration = { maxSlippageBps: 30, perTradeCap: { WBNB: '1' } };
 const client = new Mandate({ environment: 'sandbox' });
 void client.policies.create(configuration);
@@ -45,8 +49,17 @@ void invalid;
   run(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '--noEmit', '--strict', '--module', 'NodeNext', '--target', 'ES2022', '--lib', 'ES2022,DOM', 'consumer.ts'], scratch);
   writeFileSync(join(scratch, 'consumer.mjs'), `
 import assert from 'node:assert/strict';
-import { Mandate, MandateError } from '${manifest.name}';
+import { Mandate, MandateError, createEip1193Adapter, createPrivyAdapter } from '${manifest.name}';
 assert.equal(typeof MandateError, 'function');
+const address = '0x' + 'a'.repeat(40);
+const provider = { async request({method}) {
+  if (method === 'eth_chainId') return '0x7a69';
+  if (['eth_accounts', 'eth_requestAccounts'].includes(method)) return [address];
+  throw new Error('Unexpected wallet operation');
+}};
+assert.equal(await createEip1193Adapter(provider).getAddress(), address);
+assert.equal(await (await createPrivyAdapter({getEthereumProvider: async () => provider})).getAddress(), address);
+await assert.rejects(createEip1193Adapter({async request() {return '0x38';}}).getAddress(), error => error.code === 'CHAIN_MISMATCH');
 let calls = 0;
 const client = new Mandate({ environment: 'sandbox', fetch: async (url, options) => {
   calls++;

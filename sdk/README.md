@@ -45,8 +45,8 @@ console.log(decision.allowed, decision.reasons); // Actual backend rejection.
 
 Guest policies are locked for the one-hour session. Never log the guest token,
 reference or signatures. No wallet, signature or transaction is needed for this
-policy decision. Persistent applications require an operator-provisioned scoped
-credential; there is no automatic developer-key issuance.
+policy decision. Persistent applications can use wallet ownership sign-in and self-service scoped
+keys, or an operator-provisioned credential.
 
 ## Persistent application credentials
 
@@ -99,8 +99,10 @@ See [the developer guide](https://github.com/mayanksharma-eth/agent-wallet-bsc/b
 [`examples/evaluate.ts`](https://github.com/mayanksharma-eth/agent-wallet-bsc/blob/main/sdk/examples/evaluate.ts) is runnable on Node
 22.18+ with native TypeScript support after building; no transaction is submitted.
 `ExternalWallet` demonstrates EIP-1193 integration with an already-connected
-wallet. Safe/ERC-1271, Privy, CoW, tenant limit/stop-loss orders and production
-execution are not implemented. No successful order response is fabricated.
+wallet. Version 0.3 adds adapters for supplied EIP-1193 and authenticated
+Privy-compatible providers. Safe/ERC-1271, hosted Privy provisioning, CoW and
+production execution remain unavailable. Tenant orders use the separate HTTP
+API; this SDK release has no order methods.
 
 Tests: `npm test`. The optional real backend test is enabled by
 `MANDATE_TEST_BASE_URL=http://localhost:8080 MANDATE_TEST_API_KEY=... npm test`.
@@ -164,7 +166,7 @@ latest admitted feed/block observation. See the backend
 [USD valuation guide](https://github.com/mayanksharma-eth/agent-wallet-bsc/blob/main/docs/developer/USD_VALUATION.md).
 
 
-### Supplied wallet providers (0.3 source preview)
+### Supplied wallet providers (0.3)
 
 ```ts
 import { createEip1193Adapter, createPrivyAdapter } from "mandate-fund-sdk";
