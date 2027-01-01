@@ -62,8 +62,14 @@ async function main(){
   assert.ok(filled,'Activated marketable order did not settle; inspect status without resubmitting.');assert.equal(filled.spendingAdmission.state,'COMMITTED');assert.ok(Number(filled.realizedOut)>0);records.push(filled);
   const receipt=await rpc('eth_getTransactionReceipt',[filled.transactionHash]);assert.equal(receipt.status,'0x1');assert.equal(receipt.to.toLowerCase(),caps.orders.settlement.toLowerCase());
   assert.ok(!(await api('/api/orders')).some(r=>records.some(own=>own.id===String(r.id))),'Legacy order list must exclude scoped orders');
+  const foreignHandoff=await anonymous.sandbox.createSession({maxSlippageBps:100,perTradeCap:{WBNB:'0.01'},routing:caps.routing});
+  const foreign=await anonymous.sandbox.claim(new URLSearchParams(new URL(foreignHandoff.redirectUrl).hash.slice(1)).get('session'));
+  assert.deepEqual((await api('/v1/orders',undefined,foreign.token)).items,[]);
+  for(const [path,body] of [['/v1/orders/'+filled.id,undefined],['/v1/orders/'+filled.id+'/authorize',{}],['/v1/orders/'+filled.id+'/cancel',{}]]){
+    await assert.rejects(api(path,body,foreign.token),error=>error.status===404);
+  }
   const ledger=await guest.policies.spending(policyId);assert.deepEqual(ledger.held,{});assert.equal(ledger.usd.unvaluedAdmissions,0);
-  const report={testedAt:new Date().toISOString(),baseUrl,wallet,policyId,settlement:caps.orders.settlement,checks:['actual Permit2 LIMIT and STOP_LOSS witnesses','exact combined allowance','wallet-signed one-use cancellation','confirmed nonce invalidation and idempotent no-send replay','marketable order requires explicit consent','actual existing-contract solver fill','legacy order-list isolation','conservative shared token/USD ledger'],orders:records,ledger};
+  const report={testedAt:new Date().toISOString(),baseUrl,wallet,policyId,settlement:caps.orders.settlement,checks:['actual Permit2 LIMIT and STOP_LOSS witnesses','exact combined allowance','wallet-signed one-use cancellation','confirmed nonce invalidation and idempotent no-send replay','marketable order requires explicit consent','actual existing-contract solver fill','legacy order-list isolation','cross-tenant get, authorization and cancellation refusal','conservative shared token/USD ledger'],orders:records,ledger};
   if(process.env.MANDATE_ORDER_REPORT)writeFileSync(process.env.MANDATE_ORDER_REPORT,JSON.stringify(report,null,2)+'\n',{mode:0o600});
   if(process.env.MANDATE_ORDER_PRIVATE_STATE)unlinkSync(process.env.MANDATE_ORDER_PRIVATE_STATE);
   console.log('Actual scoped order settlement, legacy isolation and shared spending accounting passed.');

@@ -156,3 +156,35 @@ over-limit rejection, cancellation, trusted signature approval, separate-account
 funding, simulation, actual allowed-provider settlement, USD evidence and the
 committed ledger. No page errors or horizontal overflow were observed. Screenshots
 were visually inspected; this is browser testing, not an independent audit.
+
+
+## Tenant order rollout — 2027-01-01
+
+Backend `e6890f604991aebad5575c18ed8c8f3b968e0375` is deployed as `mandate-orders-20270101T125555Z`.
+Archive SHA-256: `2fa239d195441eeb8b530287358d01c3ea0082cd0c1c30aec5e02751b747877f`.
+Image: `sha256:aac93af81ff71d222694d41af7805ebdeb9560423bd2947cb7c0c0840a833d1c`. All five CI jobs passed; 106 Java tests pass.
+Only app was recreated, after a consistent H2 backup and a rollback image tag.
+The existing private Anvil, keeper, tunnel and credentials were preserved.
+
+Tenant LIMIT and STOP_LOSS orders are enabled in public capabilities. The
+[public verification](orders-public-verification.json) confirms external Permit2
+witness signatures, exact-input activation, wallet-signed nonce invalidation,
+idempotent cancellation replay, actual existing-contract solver fill and shared
+token/USD accounting. A separate guest could not read, authorize or cancel the
+first tenant's order. Legacy shared-demo lists exclude these orders.
+
+Read-only RPC verification independently matched all receipts and block hashes,
+exact cancellation calldata, consumed Permit2 nonce bits, the Filled event's
+signer/nonce/input/minimum, and zero remaining Permit2 allowance. Local full-app
+restart preserved order states, evidence and spending. These are functional fork
+tests and historical observations, not an independent audit.
+
+[HTTP lifecycle](TENANT_ORDERS.md) documents scopes, signatures, feature flags,
+expiry and uncertain states. Published SDK `mandate-fund-sdk@0.2.0` remains
+immutable and has no order methods. The current order integration uses HTTP.
+
+For feature rollback after tenant orders exist, disable
+`MANDATE_DEVELOPER_ORDERS_ENABLED` using this release's app image and preserve the
+current database/evidence. Do not restore an older app lacking scoped-order
+isolation against a database containing tenant orders. Disabling the feature
+does not revoke signatures already issued; inspect and resolve active orders.

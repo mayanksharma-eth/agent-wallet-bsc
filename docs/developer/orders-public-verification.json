@@ -1,0 +1,413 @@
+{
+  "testedAt": "2027-01-01T12:59:48.418Z",
+  "baseUrl": "https://demo.mandate.fund",
+  "wallet": "0x3Fb7A9A785C3c2d2D850C888627CD49B58FB3a62",
+  "policyId": "90d09c32-c3b1-4883-b834-614d5318aa7a",
+  "settlement": "0x8A104fFa2Ad795D5CBFd9f747F0cbD8426B197DB",
+  "checks": [
+    "actual Permit2 LIMIT and STOP_LOSS witnesses",
+    "exact combined allowance",
+    "wallet-signed one-use cancellation",
+    "confirmed nonce invalidation and idempotent no-send replay",
+    "marketable order requires explicit consent",
+    "actual existing-contract solver fill",
+    "legacy order-list isolation",
+    "cross-tenant get, authorization and cancellation refusal",
+    "conservative shared token/USD ledger",
+    "independently matched receipts, cancellation calldata, consumed nonces, exact fill event and zero remaining Permit2 allowance"
+  ],
+  "orders": [
+    {
+      "id": "4",
+      "policyId": "90d09c32-c3b1-4883-b834-614d5318aa7a",
+      "policyVersion": 1,
+      "status": "CANCELLED",
+      "chainId": 31337,
+      "forkBlock": 142755293,
+      "settlement": "0x8A104fFa2Ad795D5CBFd9f747F0cbD8426B197DB",
+      "order": {
+        "signer": "0x3Fb7A9A785C3c2d2D850C888627CD49B58FB3a62",
+        "tokenIn": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+        "tokenOut": "0x55d398326f99059fF775485246999027B3197955",
+        "amountIn": "1000000000000000",
+        "minAmountOut": "481657320930179973",
+        "nonce": "78238035728237132980823237077696729387075309628146300380365134941570993095321",
+        "deadline": 1798810098,
+        "orderType": "LIMIT",
+        "oracle": "0x172fcD41E0913e95784454622d1c3724f546f849",
+        "triggerPrice": "486522546394121184941",
+        "direction": "ABOVE"
+      },
+      "summary": {
+        "order": "Limit: sell 0.001 WBNB for USDT if WBNB rises to 486.523 USDT",
+        "signed": "fill when the 30-min TWAP of USDT per WBNB is at or above 486.523 (direction ABOVE, triggerPrice 486522546394121184941)",
+        "amount": "0.001 WBNB",
+        "minOut": "0.481657320930179973 USDT (1% under the trigger price)",
+        "expires": "2027-01-01T13:28:18Z",
+        "oracle": "0x172fcD41E0913e95784454622d1c3724f546f849 (30-min TWAP)",
+        "nonce": "78238035728237132980823237077696729387075309628146300380365134941570993095321"
+      },
+      "updatedAt": "2027-01-01T12:58:23.111391Z",
+      "transactionHash": "0x1194dea8b4e65bcc300e0ccc7bd3f9329ec6ed36831eaedc0c1fd346d31a6cb9",
+      "message": "Confirmed Permit2 nonce invalidation; no matching fill was observed.",
+      "chainEvidence": {
+        "activation": {
+          "source": "rpc",
+          "chainId": 31337,
+          "observedAt": "2027-01-01T12:58:22.119083150Z",
+          "coverage": "observed_transactions",
+          "completeness": "complete",
+          "gasUsed": "45992",
+          "transactions": [
+            {
+              "transactionHash": "0x97b73a84f588df839713571b33764daf8ddd23e650f1ec19f97f679ba0d4a791",
+              "from": "0x3fb7a9a785c3c2d2d850c888627cd49b58fb3a62",
+              "to": "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+              "operation": "approval",
+              "status": "success",
+              "blockHash": "0xef9fc9207d06f8d928edf24a0885a6878791d50e04f456e3da7dd98d1243e6e5",
+              "blockNumber": "142755300",
+              "gasUsed": "45992"
+            }
+          ]
+        },
+        "cancellation": {
+          "source": "rpc",
+          "chainId": 31337,
+          "observedAt": "2027-01-01T12:58:23.100729045Z",
+          "coverage": "observed_transactions",
+          "completeness": "complete",
+          "gasUsed": "45937",
+          "transactions": [
+            {
+              "transactionHash": "0x1194dea8b4e65bcc300e0ccc7bd3f9329ec6ed36831eaedc0c1fd346d31a6cb9",
+              "from": "0x3fb7a9a785c3c2d2d850c888627cd49b58fb3a62",
+              "to": "0x000000000022d473030f116ddee9f6b43ac78ba3",
+              "operation": "execution",
+              "status": "success",
+              "blockHash": "0x593595640535d2c1a2c39e519795e9ae01f9b6d6e18bb0ba458c86855a704de1",
+              "blockNumber": "142755301",
+              "gasUsed": "45937"
+            }
+          ]
+        },
+        "cleanup": {
+          "source": "rpc",
+          "chainId": 31337,
+          "observedAt": "2027-01-01T12:58:23.288321109Z",
+          "coverage": "observed_transactions",
+          "completeness": "complete",
+          "gasUsed": "24020",
+          "transactions": [
+            {
+              "transactionHash": "0x2d0ab5841cf224ad945acf27818d98324d828c13ea5e1bd47ee409e0a6c439c8",
+              "from": "0x3fb7a9a785c3c2d2d850c888627cd49b58fb3a62",
+              "to": "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+              "operation": "approval",
+              "status": "success",
+              "blockHash": "0x1a54dbb4bab4004d9b59b7701c9a3cb967385f09a0364739d7a4559fe834c4b7",
+              "blockNumber": "142755302",
+              "gasUsed": "24020"
+            }
+          ]
+        }
+      },
+      "spendingAdmission": {
+        "utcDay": "2027-01-01",
+        "token": "WBNB",
+        "amountRaw": "1000000000000000",
+        "state": "RELEASED",
+        "usdMicro": "463002",
+        "valuation": {
+          "token": "WBNB",
+          "amountRaw": "1000000000000000",
+          "usdMicro": "463002",
+          "price": {
+            "feed": "0x0567F2323251f0Aab15c8dFb1967E4e8A7D42aeE",
+            "description": "BNB / USD",
+            "answer": "46300128645",
+            "decimals": 8,
+            "roundId": "55340232221132375434",
+            "updatedAt": 1798808274,
+            "observedAt": 1798808299,
+            "blockNumber": "142755498",
+            "blockHash": "0x2082496779a1bf69c1daf4cef3bba237c00e72b0224ea84357c9a0cf92d2fda1",
+            "blockTimestamp": 1798808299,
+            "maxAgeSeconds": 60
+          },
+          "sourceChainId": 56
+        }
+      }
+    },
+    {
+      "id": "5",
+      "policyId": "90d09c32-c3b1-4883-b834-614d5318aa7a",
+      "policyVersion": 1,
+      "status": "CANCELLED",
+      "chainId": 31337,
+      "forkBlock": 142755293,
+      "settlement": "0x8A104fFa2Ad795D5CBFd9f747F0cbD8426B197DB",
+      "order": {
+        "signer": "0x3Fb7A9A785C3c2d2D850C888627CD49B58FB3a62",
+        "tokenIn": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+        "tokenOut": "0x55d398326f99059fF775485246999027B3197955",
+        "amountIn": "1000000000000000",
+        "minAmountOut": "435785195127305689",
+        "nonce": "4684554975929539540570158902303108362270813158570519196591688252169719507488",
+        "deadline": 1798810104,
+        "orderType": "STOP_LOSS",
+        "oracle": "0x172fcD41E0913e95784454622d1c3724f546f849",
+        "triggerPrice": "440187065785157262566",
+        "direction": "BELOW"
+      },
+      "summary": {
+        "order": "Stop-loss: sell 0.001 WBNB for USDT if WBNB drops to 440.187 USDT",
+        "signed": "fill when the 10-min TWAP of USDT per WBNB is at or below 440.187 (direction BELOW, triggerPrice 440187065785157262566)",
+        "amount": "0.001 WBNB",
+        "minOut": "0.435785195127305689 USDT (1% under the trigger price)",
+        "expires": "2027-01-01T13:28:24Z",
+        "oracle": "0x172fcD41E0913e95784454622d1c3724f546f849 (10-min TWAP)",
+        "nonce": "4684554975929539540570158902303108362270813158570519196591688252169719507488"
+      },
+      "updatedAt": "2027-01-01T12:58:27.539920Z",
+      "transactionHash": "0x19eaf4f8509cb21ec07fa6605c8755db7f6b6278f92d6fd36a9b7f9876836872",
+      "message": "Confirmed Permit2 nonce invalidation; no matching fill was observed.",
+      "chainEvidence": {
+        "activation": {
+          "source": "rpc",
+          "chainId": 31337,
+          "observedAt": "2027-01-01T12:58:26.499208574Z",
+          "coverage": "observed_transactions",
+          "completeness": "complete",
+          "gasUsed": "45992",
+          "transactions": [
+            {
+              "transactionHash": "0x3ba698073a1c52b897393c2b74e7e64fe166f13d467562002ab8d3e1ed5349d3",
+              "from": "0x3fb7a9a785c3c2d2d850c888627cd49b58fb3a62",
+              "to": "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+              "operation": "approval",
+              "status": "success",
+              "blockHash": "0x80041bc3545a4e9ff02a3699979c6076a1b689bb4980faecaa8fc40ce4480da1",
+              "blockNumber": "142755303",
+              "gasUsed": "45992"
+            }
+          ]
+        },
+        "cancellation": {
+          "source": "rpc",
+          "chainId": 31337,
+          "observedAt": "2027-01-01T12:58:27.532397812Z",
+          "coverage": "observed_transactions",
+          "completeness": "complete",
+          "gasUsed": "45937",
+          "transactions": [
+            {
+              "transactionHash": "0x19eaf4f8509cb21ec07fa6605c8755db7f6b6278f92d6fd36a9b7f9876836872",
+              "from": "0x3fb7a9a785c3c2d2d850c888627cd49b58fb3a62",
+              "to": "0x000000000022d473030f116ddee9f6b43ac78ba3",
+              "operation": "execution",
+              "status": "success",
+              "blockHash": "0x8f46bfd5bb6068664c99cac86b584f85448e8aa17596ce8ee8315fd568ae8a57",
+              "blockNumber": "142755304",
+              "gasUsed": "45937"
+            }
+          ]
+        },
+        "cleanup": {
+          "source": "rpc",
+          "chainId": 31337,
+          "observedAt": "2027-01-01T12:58:27.692542508Z",
+          "coverage": "observed_transactions",
+          "completeness": "complete",
+          "gasUsed": "24020",
+          "transactions": [
+            {
+              "transactionHash": "0x871822a1351b6f884668bf72f9336a938655db458362acdb1b8bf1c8d885824f",
+              "from": "0x3fb7a9a785c3c2d2d850c888627cd49b58fb3a62",
+              "to": "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+              "operation": "approval",
+              "status": "success",
+              "blockHash": "0x40a5049549c2c6b6e06b57a060355def894fff01cf0f7bcffc527bc579cb3727",
+              "blockNumber": "142755305",
+              "gasUsed": "24020"
+            }
+          ]
+        }
+      },
+      "spendingAdmission": {
+        "utcDay": "2027-01-01",
+        "token": "WBNB",
+        "amountRaw": "1000000000000000",
+        "state": "RELEASED",
+        "usdMicro": "463002",
+        "valuation": {
+          "token": "WBNB",
+          "amountRaw": "1000000000000000",
+          "usdMicro": "463002",
+          "price": {
+            "feed": "0x0567F2323251f0Aab15c8dFb1967E4e8A7D42aeE",
+            "description": "BNB / USD",
+            "answer": "46300128645",
+            "decimals": 8,
+            "roundId": "55340232221132375434",
+            "updatedAt": 1798808274,
+            "observedAt": 1798808299,
+            "blockNumber": "142755498",
+            "blockHash": "0x2082496779a1bf69c1daf4cef3bba237c00e72b0224ea84357c9a0cf92d2fda1",
+            "blockTimestamp": 1798808299,
+            "maxAgeSeconds": 60
+          },
+          "sourceChainId": 56
+        }
+      }
+    },
+    {
+      "id": "6",
+      "policyId": "90d09c32-c3b1-4883-b834-614d5318aa7a",
+      "policyVersion": 1,
+      "status": "FILLED",
+      "chainId": 31337,
+      "forkBlock": 142755293,
+      "settlement": "0x8A104fFa2Ad795D5CBFd9f747F0cbD8426B197DB",
+      "order": {
+        "signer": "0x3Fb7A9A785C3c2d2D850C888627CD49B58FB3a62",
+        "tokenIn": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+        "tokenOut": "0x55d398326f99059fF775485246999027B3197955",
+        "amountIn": "1000000000000000",
+        "minAmountOut": "460892719510583473",
+        "nonce": "72078667006314335285032163414889563168065659306633177194498288427254983677566",
+        "deadline": 1798810169,
+        "orderType": "LIMIT",
+        "oracle": "0x172fcD41E0913e95784454622d1c3724f546f849",
+        "triggerPrice": "460892719510583473330",
+        "direction": "ABOVE"
+      },
+      "summary": {
+        "order": "Limit: sell 0.001 WBNB for USDT if WBNB rises to 460.893 USDT",
+        "signed": "fill when the 30-min TWAP of USDT per WBNB is at or above 460.893 (direction ABOVE, triggerPrice 460892719510583473330)",
+        "amount": "0.001 WBNB",
+        "minOut": "0.460892719510583473 USDT (0% under the trigger price)",
+        "expires": "2027-01-01T13:29:29Z",
+        "oracle": "0x172fcD41E0913e95784454622d1c3724f546f849 (30-min TWAP)",
+        "nonce": "72078667006314335285032163414889563168065659306633177194498288427254983677566"
+      },
+      "updatedAt": "2027-01-01T12:59:40.058808Z",
+      "transactionHash": "0x7b65a67a1e2f04e3bec79a9aabb960b8517bf5073de0ee8ef4471782784ddd97",
+      "realizedOut": "0.46227955818513889",
+      "message": "Confirmed Filled event for the exact signed order.",
+      "chainEvidence": {
+        "activation": {
+          "source": "rpc",
+          "chainId": 31337,
+          "observedAt": "2027-01-01T12:59:33.378037690Z",
+          "coverage": "observed_transactions",
+          "completeness": "complete",
+          "gasUsed": "45992",
+          "transactions": [
+            {
+              "transactionHash": "0x19d86d93b684a804c80cff0bc9dccc4c5ef98821f02ab62346aa54d09ade011f",
+              "from": "0x3fb7a9a785c3c2d2d850c888627cd49b58fb3a62",
+              "to": "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+              "operation": "approval",
+              "status": "success",
+              "blockHash": "0x4e440fd3ee6412dd389ff1493340fc570eddb7a8a72331f3ca0d6f3c19d466f9",
+              "blockNumber": "142755306",
+              "gasUsed": "45992"
+            }
+          ]
+        },
+        "fill": {
+          "source": "rpc",
+          "chainId": 31337,
+          "observedAt": "2027-01-01T12:59:40.053076828Z",
+          "coverage": "observed_transactions",
+          "completeness": "complete",
+          "gasUsed": "276053",
+          "transactions": [
+            {
+              "transactionHash": "0x7b65a67a1e2f04e3bec79a9aabb960b8517bf5073de0ee8ef4471782784ddd97",
+              "from": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "to": "0x8a104ffa2ad795d5cbfd9f747f0cbd8426b197db",
+              "operation": "execution",
+              "status": "success",
+              "blockHash": "0x9cf9a102611c8c41cdeca5a521db74f79579131f2e53f6023eb00836d7f9d458",
+              "blockNumber": "142755307",
+              "gasUsed": "276053"
+            }
+          ]
+        }
+      },
+      "spendingAdmission": {
+        "utcDay": "2027-01-01",
+        "token": "WBNB",
+        "amountRaw": "1000000000000000",
+        "state": "COMMITTED",
+        "usdMicro": "462966",
+        "valuation": {
+          "token": "WBNB",
+          "amountRaw": "1000000000000000",
+          "usdMicro": "462966",
+          "price": {
+            "feed": "0x0567F2323251f0Aab15c8dFb1967E4e8A7D42aeE",
+            "description": "BNB / USD",
+            "answer": "46296542951",
+            "decimals": 8,
+            "roundId": "55340232221132375436",
+            "updatedAt": 1798808340,
+            "observedAt": 1798808370,
+            "blockNumber": "142755656",
+            "blockHash": "0xc3c1bd3e9f2d7f11a47f69d2e1fbd926de49916bca8f985e8bc58574a266c70b",
+            "blockTimestamp": 1798808370,
+            "maxAgeSeconds": 60
+          },
+          "sourceChainId": 56
+        }
+      }
+    }
+  ],
+  "ledger": {
+    "policyId": "90d09c32-c3b1-4883-b834-614d5318aa7a",
+    "utcDay": "2027-01-01",
+    "accounting": "authorized_input_maximum",
+    "units": "raw_token_units",
+    "held": {},
+    "committed": {
+      "WBNB": "1000000000000000"
+    },
+    "unresolvedHoldsCarryForward": true,
+    "usd": {
+      "units": "micro_usd",
+      "held": "0",
+      "committed": "462966",
+      "unvaluedAdmissions": 0
+    }
+  },
+  "independentRpcVerification": {
+    "verifiedAt": "2027-01-01T13:00:14.616Z",
+    "chainId": 31337,
+    "receipts": [
+      {
+        "orderId": "4",
+        "transactionHash": "0x1194dea8b4e65bcc300e0ccc7bd3f9329ec6ed36831eaedc0c1fd346d31a6cb9",
+        "blockHash": "0x593595640535d2c1a2c39e519795e9ae01f9b6d6e18bb0ba458c86855a704de1",
+        "status": "0x1",
+        "nonceConsumed": true
+      },
+      {
+        "orderId": "5",
+        "transactionHash": "0x19eaf4f8509cb21ec07fa6605c8755db7f6b6278f92d6fd36a9b7f9876836872",
+        "blockHash": "0x8f46bfd5bb6068664c99cac86b584f85448e8aa17596ce8ee8315fd568ae8a57",
+        "status": "0x1",
+        "nonceConsumed": true
+      },
+      {
+        "orderId": "6",
+        "transactionHash": "0x7b65a67a1e2f04e3bec79a9aabb960b8517bf5073de0ee8ef4471782784ddd97",
+        "blockHash": "0x9cf9a102611c8c41cdeca5a521db74f79579131f2e53f6023eb00836d7f9d458",
+        "status": "0x1",
+        "nonceConsumed": true
+      }
+    ],
+    "remainingPermit2Allowance": "0"
+  }
+}

@@ -84,7 +84,9 @@ profile, including mobile import, cancellation and actual signed fork settlement
   [local verification](orders-local-verification.json) and
   [HTTP lifecycle documentation](TENANT_ORDERS.md).
 - Public access is controlled by `orders.enabled` in capabilities. The default
-  deployment flag is false; rollout evidence is recorded in LIVE_DEPLOYMENT.md.
+  deployment flag is false; public rollout and independent RPC verification
+  passed on backend e6890f6. See LIVE_DEPLOYMENT.md and
+  [public verification](orders-public-verification.json).
   SDK 0.2 is published and immutable; this order API currently uses HTTP.
 
 ## Next dependent increments

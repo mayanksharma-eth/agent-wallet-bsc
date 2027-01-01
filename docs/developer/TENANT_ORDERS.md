@@ -92,6 +92,12 @@ MANDATE_ORDER_TEST=1 MANDATE_TEST_BASE_URL=http://127.0.0.1:18081 \
   node scripts/test-scoped-orders.mjs
 ```
 
-It uses a generated disposable wallet, real ownership funding, Permit2 witness
+Run the read-only independent RPC check while the fork evidence still exists:
+
+```sh
+node scripts/verify-order-evidence.mjs /tmp/tenant-orders-report.json
+```
+
+The financial integration uses a generated disposable wallet, real ownership funding, Permit2 witness
 authorization, both order types, confirmed nonce-invalidation cancellation,
 idempotent replay, actual solver settlement, isolation and the shared budget.

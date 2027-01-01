@@ -13,7 +13,8 @@
     "actual existing-contract solver fill",
     "legacy order-list isolation",
     "conservative shared token/USD ledger",
-    "full application restart preserves order states, evidence and shared ledger"
+    "full application restart preserves order states, evidence and shared ledger",
+    "independently matched receipts, cancellation calldata, consumed nonces, exact fill event and zero remaining Permit2 allowance"
   ],
   "orders": [
     {
@@ -381,5 +382,33 @@
       "unvaluedAdmissions": 0
     }
   },
-  "restartVerified": true
+  "restartVerified": true,
+  "independentRpcVerification": {
+    "verifiedAt": "2027-01-01T12:59:04.886Z",
+    "chainId": 31337,
+    "receipts": [
+      {
+        "orderId": "3",
+        "transactionHash": "0xd514cbc290fb033236239b68caa59783aa0c0130a0a41864b7088af125cdbba3",
+        "blockHash": "0xe78155a029506ad71a2d1bfc5da960dbe6a2cacccab463e856eb25fcb4d4e833",
+        "status": "0x1",
+        "nonceConsumed": true
+      },
+      {
+        "orderId": "2",
+        "transactionHash": "0x3a763e406c7bfd438580b9aef2e8a562bf62d6350f7d92ca4b0ec5e5f839f95f",
+        "blockHash": "0x0759de51a5f30a30cb98b0e54264df1396b25d77032330cc19d72c02f815962a",
+        "status": "0x1",
+        "nonceConsumed": true
+      },
+      {
+        "orderId": "4",
+        "transactionHash": "0xcd009da4bf739a5b89ef5b29a72a3893435024a24a46c1c2964014998e332c3a",
+        "blockHash": "0x06086b6ef1ef917d10cc8409e733dfbd7f39a407dc822e22f836f45c5e5df0b6",
+        "status": "0x1",
+        "nonceConsumed": true
+      }
+    ],
+    "remainingPermit2Allowance": "0"
+  }
 }
