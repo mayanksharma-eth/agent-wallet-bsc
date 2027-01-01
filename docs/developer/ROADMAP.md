@@ -127,3 +127,10 @@ settlement protection intact. Back up H2 before app recreation; preserve the
 existing private fork, keeper, tunnel and owner credentials. Publish SDK versions
 as immutable tested artifacts; do not overwrite 0.1.0. SDK 0.3 publication and fresh-registry consumer checks are recorded in
 SDK_RELEASE_STATUS.md; new HTTP/MCP features do not alter that immutable package.
+
+## Final order rollout
+
+The session order UI, SDK HTTP companion documentation, local/public DOM
+integration and application/portal deployments are complete. See
+[final rollout](ORDER_UI_ROLLOUT.md). The previously stale homepage browser
+selector was refreshed; the complete suite now passes.

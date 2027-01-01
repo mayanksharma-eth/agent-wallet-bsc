@@ -1,0 +1,104 @@
+{
+  "results": [
+    "Hero: blocked and allowed sequences, all seven execution stages.",
+    "All four supported interactive risk scenarios.",
+    "Playground: exact token caps, daily budgets, USD controls, output/provider restrictions and invalid-input refusal.",
+    "Code tabs: arrow-key navigation, valid JSON, clipboard and receipt.",
+    "Early-access form: mocked unavailable and successful states. No email transmitted.",
+    "17 unique local navigation targets, metadata endpoints and 404 checked; all sandbox CTAs point to demo.mandate.fund.",
+    "Name-only analytics events observed; sandbox navigation mocked to avoid external execution.",
+    "Documentation, API preview, privacy and terms: all internal links, anchors and canonical metadata checked.",
+    "Responsive layouts 320\u20132560px, mobile navigation and reduced-motion execution."
+  ],
+  "layout": [
+    {
+      "width": 320,
+      "viewport": 320,
+      "document": 320,
+      "overflow": [
+        "",
+        "syntax-string",
+        "",
+        "",
+        "syntax-string"
+      ]
+    },
+    {
+      "width": 375,
+      "viewport": 375,
+      "document": 375,
+      "overflow": [
+        "",
+        "syntax-string",
+        "security-table",
+        "",
+        ""
+      ]
+    },
+    {
+      "width": 390,
+      "viewport": 390,
+      "document": 390,
+      "overflow": [
+        "",
+        "syntax-string",
+        "security-table",
+        "",
+        ""
+      ]
+    },
+    {
+      "width": 650,
+      "viewport": 650,
+      "document": 650,
+      "overflow": []
+    },
+    {
+      "width": 768,
+      "viewport": 768,
+      "document": 768,
+      "overflow": []
+    },
+    {
+      "width": 1024,
+      "viewport": 1024,
+      "document": 1024,
+      "overflow": []
+    },
+    {
+      "width": 1440,
+      "viewport": 1440,
+      "document": 1440,
+      "overflow": []
+    },
+    {
+      "width": 1920,
+      "viewport": 1920,
+      "document": 1920,
+      "overflow": []
+    },
+    {
+      "width": 2560,
+      "viewport": 2560,
+      "document": 2560,
+      "overflow": []
+    }
+  ],
+  "events": [
+    "landing_page_view",
+    "policy_playground_started",
+    "developer_example_copied",
+    "sdk_example_copied",
+    "early_access_submitted",
+    "hero_sandbox_click",
+    "demo_opened",
+    "policy_playground_completed",
+    "sandbox_session_created",
+    "documentation_opened"
+  ],
+  "errors": [],
+  "vitals": {
+    "lcp": 188,
+    "cls": 9.9342679977417e-06
+  }
+}

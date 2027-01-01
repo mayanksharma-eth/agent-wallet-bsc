@@ -238,3 +238,14 @@ and publicly. Obscura confirmed the live API page title and Safe/MCP/reconciliat
 routes with 50 endpoint rows. The older full-homepage browser script still expects
 the previously removed Daily allocation scenario and stops at that selector; it
 was not used as the release gate for these documentation changes.
+
+## Final order UI rollout — 2027-01-01
+
+Backend `d111660bc9077f0181f8a4eaaaa69f15d8f0c7e8` and portal `21f7e3d` are
+deployed and verified. The session now has a tenant order UI with guarded
+disposable-wallet Permit2 signing, explicit activation, cancellation, history
+and receipt reconciliation. The immutable SDK 0.3 has a documented repository
+HTTP companion rather than newly exported order methods. Real public/local
+DOM flows, independent RPC evidence and all CI jobs passed. The old homepage
+browser script was refreshed for current product controls and now passes
+locally and publicly. See [final rollout](ORDER_UI_ROLLOUT.md).

@@ -1,0 +1,47 @@
+{
+  "release": "mandate-order-ui-20270101T150328Z",
+  "commit": "d111660bc9077f0181f8a4eaaaa69f15d8f0c7e8",
+  "archive": "/tmp/mandate-order-ui-20270101T150328Z.tar.gz",
+  "sha256": "a03f577bda486e403236e741f53a0256f98bcb7d4132ad08d80a71146241644a",
+  "worktree": "/tmp/mandate-backend-production-20261230T071913Z",
+  "image": "sha256:743f36ab4f7df4f3a5242ee3af46fcd61f2b100155057cc14b5baaeecb195c64",
+  "previousImage": "sha256:0780ed988ab56e7b273f1f32cc360ba6236d00ab27054afdb3b8cd5973f3e2d7",
+  "backup": "/home/ubuntu/mandate-backups/mandate-order-ui-20270101T150328Z",
+  "orderUiEnabled": true,
+  "existingFeatureFlagsPreserved": true,
+  "environmentPreserved": true,
+  "overridePreserved": true,
+  "privateServicesPreserved": true,
+  "verifiedAt": "2027-01-01T15:09:08Z",
+  "ci": {
+    "url": "https://github.com/mayanksharma-eth/agent-wallet-bsc/actions/runs/53155828085",
+    "conclusion": "success",
+    "jobs": 6
+  },
+  "portal": {
+    "commit": "21f7e3d",
+    "vercelStatus": "success",
+    "url": "https://www.mandate.fund/docs"
+  },
+  "tests": {
+    "java": 136,
+    "disposableWallet": 9,
+    "sdkPassed": 29,
+    "sdkOptionalSkipped": 2,
+    "packageConsumer": "passed",
+    "fullHomepageBrowser": "passed locally and publicly",
+    "orderUi": "real local and public LIMIT/STOP_LOSS cancellation and solver full fill",
+    "rpcEvidence": "matched receipts, cancellation calldata, consumed nonces, signed-term event and zero remaining allowance"
+  },
+  "sdk": {
+    "publishedVersion": "0.3.0",
+    "newPackagePublished": false,
+    "orderMethods": "typed repository HTTP companion; not SDK exports"
+  },
+  "obscuraDocsCheck": {
+    "orderUiGuide": true,
+    "separateActivation": true,
+    "httpCompanionLink": true,
+    "sdkVersionClear": true
+  }
+}
