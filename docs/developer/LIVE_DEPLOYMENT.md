@@ -249,3 +249,20 @@ HTTP companion rather than newly exported order methods. Real public/local
 DOM flows, independent RPC evidence and all CI jobs passed. The old homepage
 browser script was refreshed for current product controls and now passes
 locally and publicly. See [final rollout](ORDER_UI_ROLLOUT.md).
+
+## Demo homepage corrected — 2027-01-01
+
+Backend `fe956b66ea7b1faa5055ea92ad9283788b07e7c5` serves the new policy/session
+entry directly at `/`. The old shared-wallet page is preserved at `/trading.html`,
+and sandbox navigation points there explicitly. The homepage has a visible
+setup action, editable policy form, capability status and saved-session resume.
+It creates no session or wallet operation automatically. Cross-origin handoffs
+are refused; references remain in the fragment and are cleared by the session UI.
+
+137 Java tests and all CI jobs passed, including homepage browser guards. Real
+local/public desktop and phone flows verified the exact stored caps/constraints,
+visible order controls, no wallet requests, resume, strict page headers and the
+preserved shared demo. Obscura verified the root URL, new title, policy form and
+backend connection. Portal commit `b5168d2` is deployed on Vercel. Consistent H2
+backup and existing environment, feature flags, Anvil, keeper and tunnel were
+preserved. See homepage-deployment-verification.json.

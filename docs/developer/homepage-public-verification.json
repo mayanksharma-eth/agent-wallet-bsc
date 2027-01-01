@@ -1,0 +1,24 @@
+{
+  "testedAt": "2027-01-01T15:50:04.645Z",
+  "baseUrl": "https://demo.mandate.fund",
+  "checks": [
+    "1440px light homepage creates the exact locked policy and opens session order controls without wallet requests",
+    "1440px existing policy session resumes through the homepage",
+    "1440px shared trading demo remains served separately",
+    "390px dark homepage creates the exact locked policy and opens session order controls without wallet requests",
+    "390px existing policy session resumes through the homepage",
+    "390px shared trading demo remains served separately"
+  ],
+  "policies": [
+    {
+      "policyId": "5d8b0957-8530-4657-ae1f-06f4938c0eb6",
+      "expiresAt": 1798822188
+    },
+    {
+      "policyId": "38615557-5b15-4941-aad5-6bba2540ce4c",
+      "expiresAt": 1798822197
+    }
+  ],
+  "pageErrors": [],
+  "scope": "Real session creation and navigation only; no wallet connection, signature, funding or transaction was requested."
+}

@@ -1,0 +1,43 @@
+{
+  "release": "mandate-home-20270101T154839Z",
+  "commit": "fe956b66ea7b1faa5055ea92ad9283788b07e7c5",
+  "archive": "/tmp/mandate-home-20270101T154839Z.tar.gz",
+  "sha256": "cf8ff7f013a9d00c5427a8929503fc511d1bc2be76d7da7e0b837565bd96ebee",
+  "worktree": "/tmp/mandate-backend-production-20261230T071913Z",
+  "image": "sha256:1376571f1ca8130dbc2db8681cefd263fafd01b9b6445776682a0fea6526f130",
+  "previousImage": "sha256:743f36ab4f7df4f3a5242ee3af46fcd61f2b100155057cc14b5baaeecb195c64",
+  "backup": "/home/ubuntu/mandate-backups/mandate-home-20270101T154839Z",
+  "homepageEntryEnabled": true,
+  "sharedTradingDemoPreserved": true,
+  "existingFeatureFlagsPreserved": true,
+  "environmentPreserved": true,
+  "overridePreserved": true,
+  "privateServicesPreserved": true,
+  "verifiedAt": "2027-01-01T15:51:01Z",
+  "ci": {
+    "url": "https://github.com/mayanksharma-eth/agent-wallet-bsc/actions/runs/53161166028",
+    "conclusion": "success",
+    "javaTests": 137
+  },
+  "portal": {
+    "commit": "b5168d2",
+    "vercelStatus": "success"
+  },
+  "entry": "https://demo.mandate.fund/",
+  "legacy": "https://demo.mandate.fund/trading.html",
+  "obscura": {
+    "title": "Mandate \u00b7 Policy & order sandbox",
+    "rootPolicyForm": true,
+    "primarySessionButton": true,
+    "backendConnected": true,
+    "sharedTradingLink": true
+  },
+  "publicChecks": [
+    "real desktop and phone root \u2192 exact locked policy \u2192 visible order UI",
+    "session reference removed before requests",
+    "no automatic wallet connection, signature, funding or transaction",
+    "explicit resume of existing session",
+    "strict no-store, CSP and frame protection",
+    "shared trading page preserved"
+  ]
+}

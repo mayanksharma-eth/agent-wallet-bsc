@@ -352,3 +352,13 @@ See [Safe / ERC-1271](SAFE.md), [tenant MCP](TENANT_MCP.md),
 [CoW chain assessment](COW_CHAIN_SUPPORT.md). Check actual feature flags in
 capabilities before use. The 2027-01-01 rollout and public checks are recorded in
 [roadmap deployment evidence](roadmap-deployment-verification.json).
+
+## Demo homepage entry
+
+The root at `https://demo.mandate.fund/` now creates policy sessions directly.
+Set token caps, daily budgets and routes, then select **Start policy & order
+session** to open the existing wallet and tenant order UI. A valid saved session
+can be resumed explicitly. The original shared demo is at `/trading.html`.
+Desktop/phone handoff, exact persisted policy, resume and page-security checks
+passed locally and publicly; see homepage-public-verification.json and
+homepage-deployment-verification.json.

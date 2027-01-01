@@ -2,6 +2,10 @@
 
 Developer infrastructure: [API, SDK and isolated sandbox onboarding guide](docs/developer/README.md).
 
+The demo homepage now starts isolated policy and order sessions directly. The
+original shared-wallet chat/trading interface is preserved at `/trading.html`.
+Open [demo.mandate.fund](https://demo.mandate.fund/) to use the new entry flow.
+
 Intent-based, policy-guarded swaps, limit orders and stop-losses for AI agents on BNB Smart Chain.
 Java 21 · Spring Boot 3.4 · web3j · Spring AI MCP · PancakeSwap + Uniswap (V2/V3)
 
@@ -463,7 +467,7 @@ The Policy panel on the page edits the live policy: the routing mode, the max sl
 
    An exported `GEMINI_API_KEY` or `GOOGLE_API_KEY` works too. The app tries `gemini-3.5-flash-lite`, then `gemini-3.1-flash-lite`, then `gemini-3-flash-preview`: when Google answers that one is overloaded or out of free quota, the next takes over mid-conversation, and the first is used again once Google's wait is over. Set `GEMINI_MODEL` to use another model, or your own comma-separated list.
 2. Start a fresh fork and the app (Quickstart steps 1 and 2). Run `rm -rf data` first if you want an empty trade history.
-3. Open `http://127.0.0.1:8080`, or share it with a public link:
+3. Open `http://127.0.0.1:8080/trading.html` for the shared chat demo, or use the root homepage for isolated policy sessions. To share a public link:
 
    ```bash
    brew install cloudflared   # once
