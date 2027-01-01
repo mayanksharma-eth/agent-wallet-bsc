@@ -129,3 +129,30 @@ funding, idempotent settled wrap, second admission rejection without sending,
 actual allowlisted DEX swap and exact daily ledger. Landing `7a5197e` deployed
 through its existing Vercel integration. Temporary exact-workstation SSH ingress
 was removed after deployment, preserving other rules.
+
+
+## USD budgets and public browser verification — 2027-01-01
+
+Backend `23f3d0b27af267af31bb2daf00b22def9b8ca30c` is deployed as `mandate-usd-20270101T072150Z`.
+Archive SHA-256: `b70ff813ddffafbd4d8d27558157d683e9aebf3eeddadcd5ed969e4a583a6a99`.
+Image: `sha256:679836cf430423c0964717028d8accf3994ed8b4bd67b70b72ae91918f2fb18f`.
+All five CI jobs passed. The consistent database backup, private fork, keeper,
+tunnel and existing credentials were preserved; the temporary SSH rule was
+removed and a fresh OCI read confirmed zero matching rules.
+
+[Public USD verification](usd-public-verification.json) confirms real funded
+fork settlement, independently matched read-only BSC feed answer/block and
+second USD admission rejection without sending. The exact tested SDK 0.2 tarball
+also passed a fresh installed consumer against live USD metadata, locked
+constraints and an actual oracle-valued rejection. Registry publication remains
+pending npm authentication; npm 0.1.0 remains the published version until its
+successor is independently verified.
+
+Landing `7b8cd18` is deployed through the existing Vercel integration.
+[Public browser verification](browser-ui-public-verification.json) used an
+isolated headless Chrome profile, not the user's active Chrome session. Actual
+1440px desktop and 390px mobile DOM checks passed, including locked constraints,
+over-limit rejection, cancellation, trusted signature approval, separate-account
+funding, simulation, actual allowed-provider settlement, USD evidence and the
+committed ledger. No page errors or horizontal overflow were observed. Screenshots
+were visually inspected; this is browser testing, not an independent audit.

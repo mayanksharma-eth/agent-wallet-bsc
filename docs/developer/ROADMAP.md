@@ -44,7 +44,7 @@ profile, including mobile import, cancellation and actual signed fork settlement
   preserved the ledger and exhausted-budget rejection. Public funded integration
   passed on backend 6868eb1; landing 7a5197e is live.
 
-## Locally verified — oracle-reference USD budgets
+## Deployed on 2027-01-01 — oracle-reference USD budgets
 
 - Read-only BSC price observation, block-pinned metadata/round checks, freshness,
   precise upward rounding and no fixed stablecoin peg or stale-price fallback.
@@ -53,25 +53,24 @@ profile, including mobile import, cancellation and actual signed fork settlement
 - Captured feed/block/round evidence, source SDK support and USD landing controls.
 - 89 Java tests, 20 offline SDK tests and a real funded fork USD-limited wrap
   passed; the next USD admission sent nothing. The oracle answer and block were
-  independently matched through read-only BSC RPC. Public rollout follows.
+  independently matched through read-only BSC RPC. Public USD integration and
+  actual desktop/mobile browser settlement passed on backend 23f3d0b / landing
+  7b8cd18.
 - Isolated desktop/mobile DOM test passed with trusted signature approval,
   cancellation and actual route-restricted settlement; mobile spacing refinement
   was visually inspected and its final DOM run passed.
 
 ## Next dependent increments
 
-1. Durable per-policy spending reservations and a daily ledger. Add output-token
-   and route restrictions at the existing execution checkpoint. USD constraints
-   require fresh, validated valuation inputs, never an assumed stablecoin peg.
-2. Tenant-owned limit/stop-loss orders reusing the existing order contract and
+1. Tenant-owned limit/stop-loss orders reusing the existing order contract and
    solver. External financial signatures, tenant-safe cancellation, legacy-route
    isolation and policy/version admission must be enforced before public access.
-3. Wallet/provider adapters: ERC-1271/Safe authorization and externally supplied
+2. Wallet/provider adapters: ERC-1271/Safe authorization and externally supplied
    EIP-1193/Privy providers. Check chain support before a CoW adapter; do not
    pretend the current BSC fork provides an unsupported settlement protocol.
-4. Settlement reconciliation, operator/tenant observability, retention controls,
+3. Settlement reconciliation, operator/tenant observability, retention controls,
    multi-process-safe persistence/rate limits and tenant-aware MCP access.
-5. Expand generated portal/SDK examples, conversion observations and complete
+4. Expand generated portal/SDK examples, conversion observations and complete
    public/browser/mobile verification. Keep independent audit and mainnet
    readiness distinct from software tests.
 

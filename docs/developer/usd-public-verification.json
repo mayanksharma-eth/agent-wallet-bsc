@@ -1,0 +1,62 @@
+{
+  "testedAt": "2027-01-01T07:24:14.760Z",
+  "baseUrl": "https://demo.mandate.fund",
+  "wallet": "0xAB3F155C80e4f693b942b0FE2Aa2bbDE0783A8Be",
+  "policyId": "d5195b88-eea6-4eca-8e68-152b45c5e9bc",
+  "checks": [
+    "fresh read-only BSC oracle valuation",
+    "uncovered token fails closed",
+    "private-fork-only EIP-712 authorization",
+    "actual funded wrap settlement",
+    "independently matched oracle block/answer",
+    "second USD admission rejected without sending",
+    "exact conservative micro-USD ledger"
+  ],
+  "amount": "0.000867055572968441",
+  "admission": {
+    "utcDay": "2027-01-01",
+    "token": "BNB",
+    "amountRaw": "867055572968441",
+    "state": "COMMITTED",
+    "usdMicro": "400000",
+    "valuation": {
+      "token": "BNB",
+      "amountRaw": "867055572968441",
+      "usdMicro": "400000",
+      "sourceChainId": 56,
+      "price": {
+        "feed": "0x0567F2323251f0Aab15c8dFb1967E4e8A7D42aeE",
+        "description": "BNB / USD",
+        "answer": "46133144457",
+        "decimals": 8,
+        "roundId": "55340232221132374826",
+        "updatedAt": 1798788222,
+        "observedAt": 1798788247,
+        "blockNumber": "142710964",
+        "blockHash": "0xda343fcfa3f1d62c98a656c8390c4bacc60a6a252371e7ba55946376d3fbc7c5",
+        "blockTimestamp": 1798788248,
+        "maxAgeSeconds": 60
+      }
+    }
+  },
+  "ledger": {
+    "policyId": "d5195b88-eea6-4eca-8e68-152b45c5e9bc",
+    "utcDay": "2027-01-01",
+    "accounting": "authorized_input_maximum",
+    "units": "raw_token_units",
+    "held": {},
+    "committed": {
+      "BNB": "867055572968441"
+    },
+    "unresolvedHoldsCarryForward": true,
+    "usd": {
+      "units": "micro_usd",
+      "held": "0",
+      "committed": "400000",
+      "unvaluedAdmissions": 0
+    }
+  },
+  "transactionHashes": [
+    "0x16e80546c935d555d6645343e307c55951822b31e87a2fb600fa54ab58948e70"
+  ]
+}
