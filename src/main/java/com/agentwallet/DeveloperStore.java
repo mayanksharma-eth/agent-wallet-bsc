@@ -82,12 +82,13 @@ public class DeveloperStore {
                     .params(row.id(),row.tenant(),row.policyId(),day,row.draft().tokenIn(),row.draft().intent().amountIn().toString(),state,now()).update();
         });
     }
-    private record Spend(String token,BigInteger raw,String state) {}
+    private record Spend(String token,BigInteger raw,String state,String usdMicro) {}
     private static String day() { return java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString(); }
-    private List<Spend> spending(String tenant,String policyId,String day) {
+    private List<Spend> spending(String tenant,String policyId,String day) {return spending(tenant,policyId,day,"");}
+    private List<Spend> spending(String tenant,String policyId,String day,String exclude) {
         // Unresolved reservations survive UTC boundaries; only committed admissions reset daily.
-        return db.sql("SELECT token,amount_raw,state FROM developer_spending WHERE tenant=? AND policy_id=? AND (bucket_day=? OR state='HELD') AND state<>'RELEASED'")
-                .params(tenant,policyId,day).query((r,n)->new Spend(r.getString(1),new java.math.BigInteger(r.getString(2)),r.getString(3))).list();
+        return db.sql("SELECT token,amount_raw,state,usd_micro FROM developer_spending WHERE tenant=? AND policy_id=? AND (bucket_day=? OR state='HELD') AND state<>'RELEASED' AND intent_id<>?")
+                .params(tenant,policyId,day,exclude).query((r,n)->new Spend(r.getString(1),new java.math.BigInteger(r.getString(2)),r.getString(3),r.getString(4))).list();
     }
     Map<String,Object> spendingView(String tenant,String id) {
         return transaction.execute(tx->{
@@ -96,8 +97,16 @@ public class DeveloperStore {
                 var target="HELD".equals(spend.state())?held:committed;
                 target.put(spend.token(),new java.math.BigInteger(target.getOrDefault(spend.token(),"0")).add(spend.raw()).toString());
             }
+            var spends=spending(tenant,id,day);
+            BigInteger usdHeld=BigInteger.ZERO,usdCommitted=BigInteger.ZERO;int unvalued=0;
+            for(var spend:spends) {
+                if(spend.usdMicro()==null) {unvalued++;continue;}
+                if("HELD".equals(spend.state())) usdHeld=usdHeld.add(new BigInteger(spend.usdMicro()));
+                else usdCommitted=usdCommitted.add(new BigInteger(spend.usdMicro()));
+            }
             return Map.of("policyId",id,"utcDay",day,"accounting","authorized_input_maximum","units","raw_token_units",
-                    "held",held,"committed",committed,"unresolvedHoldsCarryForward",true);
+                    "held",held,"committed",committed,"unresolvedHoldsCarryForward",true,
+                    "usd",Map.of("units","micro_usd","held",usdHeld.toString(),"committed",usdCommitted.toString(),"unvaluedAdmissions",unvalued));
         });
     }
     static long now() { return Instant.now().getEpochSecond(); }
@@ -197,17 +206,23 @@ public class DeveloperStore {
                 .params(signature, row.tenant(), row.id()).update();
         if (changed == 0) throw new DeveloperApiException(409, "INTENT_STATE", "Intent cannot be authorized in its current state.");
     }
-    void start(IntentRow row) {
+    void start(IntentRow row) {start(row,null);}
+    void start(IntentRow row,UsdValuation.Quote valuation) {
         transaction.executeWithoutResult(tx->{
             lockPolicy(row.tenant(),row.policyId()); activePolicy(row);
             String token=row.draft().tokenIn(); BigInteger amount=row.draft().intent().amountIn(); String day=day();
-            var reasons=budgetReasons(row.tenant(),row.policyId(),token,amount,day);
+            var constraints=constraints(row.tenant(),row.policyId());
+            if(constraints.usdLimited() && (!UsdValuation.fresh(valuation) || !valuation.token().equals(token) || !valuation.amountRaw().equals(amount.toString())))
+                throw new DeveloperApiException(503,"USD_PRICE_UNAVAILABLE","Fresh USD valuation is required before execution admission.");
+            var reasons=budgetReasons(row.tenant(),row.policyId(),token,amount,day,valuation);
             if(!reasons.isEmpty()) throw new DeveloperApiException(409,"DAILY_LIMIT",String.join("; ",reasons));
             int changed = db.sql("UPDATE developer_intents SET status='EXECUTING' WHERE tenant=? AND id=? AND status='AUTHORIZED' AND signature IS NOT NULL")
                     .params(row.tenant(), row.id()).update();
             if (changed == 0) throw new DeveloperApiException(409, "EXECUTION_STARTED", "Execution already started or requires a wallet signature. Retrieve its status; do not resubmit.");
-            db.sql("INSERT INTO developer_spending(intent_id,tenant,policy_id,bucket_day,token,amount_raw,state,created_at) VALUES(?,?,?,?,?,?,'HELD',?)")
-                    .params(row.id(),row.tenant(),row.policyId(),day,token,amount.toString(),now()).update();
+            db.sql("INSERT INTO developer_spending(intent_id,tenant,policy_id,bucket_day,token,amount_raw,state,created_at,usd_micro,valuation) VALUES(?,?,?,?,?,?,'HELD',?,?,?)")
+                    .param(row.id()).param(row.tenant()).param(row.policyId()).param(day).param(token).param(amount.toString()).param(now())
+                    .param(8,valuation==null?null:valuation.usdMicro(),java.sql.Types.VARCHAR)
+                    .param(9,valuation==null?null:encode(valuation),java.sql.Types.CLOB).update();
         });
     }
     void finish(IntentRow row, String status, Object execution) {
@@ -263,20 +278,68 @@ public class DeveloperStore {
             throw new DeveloperApiException(409,"INTENT_BOUND","This intent must execute through its authenticated developer API lifecycle.");
         return activeBinding(row);
     }
-    private List<String> budgetReasons(String tenant,String policyId,String token,BigInteger amount,String day) {
-        var constraints=constraints(tenant,policyId);
-        if(constraints.dailyTokenCap().isEmpty()) return List.of();
-        String body=db.sql("SELECT raw_caps FROM developer_policies WHERE tenant=? AND id=?")
-                .params(tenant,policyId).query(String.class).single();
-        var caps=decode(body,java.util.LinkedHashMap.class);
-        Object maximum=caps.get(token);
-        BigInteger total=spending(tenant,policyId,day).stream().filter(x->x.token().equals(token))
-                .map(Spend::raw).reduce(BigInteger.ZERO,BigInteger::add);
-        return maximum==null || total.add(amount).compareTo(new BigInteger(maximum.toString()))>0
-                ?List.of("Daily token budget would be exceeded, including unresolved reservations."):List.of();
+    private List<String> budgetReasons(String tenant,String policyId,String token,BigInteger amount,String day,UsdValuation.Quote quote) {
+        return budgetReasons(tenant,policyId,token,amount,day,quote,"");
+    }
+    private List<String> budgetReasons(String tenant,String policyId,String token,BigInteger amount,String day,UsdValuation.Quote quote,String exclude) {
+        var constraints=constraints(tenant,policyId);var reasons=new java.util.ArrayList<String>();
+        var spends=spending(tenant,policyId,day,exclude);
+        if(!constraints.dailyTokenCap().isEmpty()) {
+            String body=db.sql("SELECT raw_caps FROM developer_policies WHERE tenant=? AND id=?")
+                    .params(tenant,policyId).query(String.class).single();
+            var caps=decode(body,java.util.LinkedHashMap.class);Object maximum=caps.get(token);
+            BigInteger total=spends.stream().filter(x->x.token().equals(token)).map(Spend::raw).reduce(BigInteger.ZERO,BigInteger::add);
+            if(maximum==null || total.add(amount).compareTo(new BigInteger(maximum.toString()))>0)
+                reasons.add("Daily token budget would be exceeded, including unresolved reservations.");
+        }
+        if(constraints.usdLimited()) {
+            if(!UsdValuation.fresh(quote) || !quote.token().equals(token) || !quote.amountRaw().equals(amount.toString())) reasons.add("A fresh validated USD price is unavailable.");
+            else {
+                BigInteger usd=new BigInteger(quote.usdMicro());
+                if(constraints.maxTradeUSD()!=null && usd.compareTo(DeveloperConstraints.usdMicro(constraints.maxTradeUSD()))>0)
+                    reasons.add("Oracle-valued input exceeds maxTradeUSD.");
+                if(constraints.dailyLimitUSD()!=null) {
+                    if(spends.stream().anyMatch(x->x.usdMicro()==null)) reasons.add("Daily USD accounting contains unvalued prior admissions; no additional USD-constrained input can be admitted.");
+                    else if(spends.stream().map(Spend::usdMicro).map(BigInteger::new).reduce(BigInteger.ZERO,BigInteger::add).add(usd)
+                            .compareTo(DeveloperConstraints.usdMicro(constraints.dailyLimitUSD()))>0)
+                        reasons.add("Daily USD budget would be exceeded, including unresolved reservations.");
+                }
+            }
+        }
+        return reasons;
     }
     List<String> budgetReasons(String tenant,String policyId,String token,BigInteger amount) {
-        return transaction.execute(tx->{lockPolicy(tenant,policyId);return budgetReasons(tenant,policyId,token,amount,day());});
+        return budgetReasons(tenant,policyId,token,amount,null);
+    }
+    List<String> budgetReasons(String tenant,String policyId,String token,BigInteger amount,UsdValuation.Quote quote) {
+        return transaction.execute(tx->{lockPolicy(tenant,policyId);return budgetReasons(tenant,policyId,token,amount,day(),quote);});
+    }
+    Map<String,Object> admission(IntentRow row) {
+        return db.sql("SELECT bucket_day,token,amount_raw,state,usd_micro,valuation FROM developer_spending WHERE tenant=? AND intent_id=?")
+                .params(row.tenant(),row.id()).query((r,n)->{
+                    var result=new java.util.LinkedHashMap<String,Object>();
+                    result.put("utcDay",r.getString(1));result.put("token",r.getString(2));result.put("amountRaw",r.getString(3));result.put("state",r.getString(4));
+                    if(r.getString(5)!=null) result.put("usdMicro",r.getString(5));
+                    if(r.getString(6)!=null) result.put("valuation",decode(r.getString(6),Object.class));return (Map<String,Object>)result;
+                }).optional().orElse(null);
+    }
+    /** Reprice immediately before the first wallet side effect. Holds can increase, never decrease on price moves. */
+    void refreshBudget(SwapIntent intent,String wallet,UsdValuation.Quote quote) {
+        var row=db.sql("SELECT * FROM developer_intents WHERE id=?").param(intent.nonce().toString()).query((r,n)->row(r)).optional().orElseThrow(DeveloperApiException::notFound);
+        transaction.executeWithoutResult(tx->{
+            lockPolicy(row.tenant(),row.policyId());executionBinding(intent,wallet,true);
+            var limits=constraints(row.tenant(),row.policyId());if(!limits.usdLimited()) return;
+            if(!UsdValuation.fresh(quote) || !quote.token().equals(row.draft().tokenIn()) || !quote.amountRaw().equals(intent.amountIn().toString()))
+                throw new DeveloperApiException(503,"USD_PRICE_UNAVAILABLE","Fresh USD valuation is required at the execution checkpoint.");
+            String previous=db.sql("SELECT usd_micro FROM developer_spending WHERE tenant=? AND intent_id=? AND state='HELD'")
+                    .params(row.tenant(),row.id()).query(String.class).optional().orElseThrow(()->new DeveloperApiException(409,"USD_ACCOUNTING","An admitted USD reservation is required."));
+            String peak=new BigInteger(previous).max(new BigInteger(quote.usdMicro())).toString();
+            var reserved=new UsdValuation.Quote(quote.token(),quote.amountRaw(),peak,quote.price(),quote.sourceChainId());
+            var reasons=budgetReasons(row.tenant(),row.policyId(),row.draft().tokenIn(),intent.amountIn(),day(),reserved,row.id());
+            if(!reasons.isEmpty()) throw new DeveloperApiException(409,"USD_LIMIT",String.join("; ",reasons));
+            db.sql("UPDATE developer_spending SET usd_micro=?,valuation=? WHERE tenant=? AND intent_id=? AND state='HELD'")
+                    .params(peak,encode(quote),row.tenant(),row.id()).update();
+        });
     }
     /** Reserve before mutation. In-flight/ambiguous requests stay reserved across restarts. */
     Object idempotent(String tenant, String path, String key, Object request, Supplier<Object> work) {

@@ -1,0 +1,36 @@
+{
+  "testedAt": "2027-01-01T07:19:49.745Z",
+  "landing": "http://127.0.0.1:13001",
+  "backend": "http://127.0.0.1:18081",
+  "browser": "159.0.8154.113",
+  "checks": [
+    "Landing 1440 fits viewport",
+    "Sandbox 1440 fits viewport",
+    "landing controls become locked backend constraints and reject over-limit request",
+    "declining a real funding dialog signs/sends nothing",
+    "trusted browser click approves separate-account test funding",
+    "USD controls persisted and actual execution recorded BSC oracle evidence",
+    "actual DOM simulation, EIP-712 review and allowlisted swap settled",
+    "DOM ledger shows the committed daily input",
+    "Settled desktop sandbox fits viewport",
+    "Landing 390 fits viewport",
+    "Sandbox 390 fits viewport",
+    "mobile import, locked constraints and rejection flow"
+  ],
+  "execution": {
+    "id": "38861002998645750878101031609069456533534177117036914997012526286677882920038",
+    "status": "FILLED",
+    "wallet": "0xB3E51eD8B36c954f455912905A80aE9cE05AED33",
+    "transactionHashes": [
+      "0xfcac208b7e087f6c296bb7e19e0757dfb018af22a4ea158a0559606b38cfda8a",
+      "0x4aab436427acdfc661d4a7c6789016e1186ccc6b4315a51d218dfc903c8185a5"
+    ]
+  },
+  "pageErrors": [],
+  "screenshots": [
+    "playground-1440.png",
+    "playground-390.png",
+    "sandbox-desktop.png",
+    "sandbox-mobile.png"
+  ]
+}

@@ -113,3 +113,19 @@ See [onboarding verification](onboarding-public-verification.json),
 [compiled-wallet verification](browser-wallet-public-verification.json), and
 [the account/funding guide](ONBOARDING.md). The matching SDK additions are in
 source 0.2; npm 0.1.0 remains the verified published package until the next release.
+
+
+## Daily token and provider policy rollout — 2027-01-01
+
+Backend `6868eb1d547eeba9332aca8580e71b55b221d5ca` is deployed as
+`mandate-policy-20270101T070617Z`, with archive SHA-256
+`ef5a1707b85ee15126266f87fbbc533a81801edc2776c0c5938f1a636a15d270`.
+Image: `sha256:9c3c0f4aa51c14f5e2b9da2280923be43e963c5c0b4938dfe382f337ade9f01f`.
+A consistent H2 backup and rollback image preceded app recreation; private Anvil,
+keeper, tunnel and credentials were preserved. All five CI jobs passed.
+
+[Public policy verification](policy-public-verification.json) confirms real
+funding, idempotent settled wrap, second admission rejection without sending,
+actual allowlisted DEX swap and exact daily ledger. Landing `7a5197e` deployed
+through its existing Vercel integration. Temporary exact-workstation SSH ingress
+was removed after deployment, preserving other rules.

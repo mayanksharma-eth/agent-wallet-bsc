@@ -31,6 +31,9 @@ public class DeveloperController {
     private final String sandboxUrl;
     private DeveloperTelemetry telemetry;
     private DeveloperAccess access;
+    private UsdValuation valuation;
+    @org.springframework.beans.factory.annotation.Autowired
+    void valuation(UsdValuation valuation) {this.valuation=valuation;}
     @org.springframework.beans.factory.annotation.Autowired
     void access(DeveloperAccess access) { this.access=access; }
     @org.springframework.beans.factory.annotation.Autowired
@@ -99,7 +102,7 @@ public class DeveloperController {
         return engine.validated(new Policy(slippage,caps,routing),routing);
     }
     private DeveloperConstraints constraints(JsonNode body) {
-        fields(body,"dailyTokenCap","allowedOutputTokens","allowedProtocols");
+        fields(body,"dailyTokenCap","allowedOutputTokens","allowedProtocols","maxTradeUSD","dailyLimitUSD");
         var caps=new LinkedHashMap<String,String>();
         if(body.has("dailyTokenCap")) {
             JsonNode node=body.get("dailyTokenCap");
@@ -116,7 +119,18 @@ public class DeveloperController {
                     throw new IllegalArgumentException("Duplicate daily cap or amount exceeds uint256.");
             });
         }
-        return new DeveloperConstraints(caps,constraintList(body,"allowedOutputTokens",true),constraintList(body,"allowedProtocols",false));
+        return new DeveloperConstraints(caps,constraintList(body,"allowedOutputTokens",true),constraintList(body,"allowedProtocols",false),usdLimit(body,"maxTradeUSD"),usdLimit(body,"dailyLimitUSD"));
+    }
+    private String usdLimit(JsonNode node,String field) {
+        if(!node.has(field) || node.get(field).isNull()) return null;
+        if(!node.get(field).isTextual() || !node.get(field).textValue().matches("[0-9]{1,12}(\\.[0-9]{1,6})?"))
+            throw new IllegalArgumentException(field+" must be a non-negative USD decimal string with up to 6 fractional digits.");
+        return node.get(field).textValue();
+    }
+    private UsdValuation.Quote quote(DeveloperConstraints constraints,String token,BigInteger amount) {
+        if(!constraints.usdLimited()) return null;
+        if(valuation==null) throw new DeveloperApiException(503,"USD_PRICE_UNAVAILABLE","USD valuation is not configured.");
+        return valuation.quote(token,amount);
     }
     private List<String> constraintList(JsonNode body,String field,boolean token) {
         if(!body.has(field) || body.get(field).isNull()) return null;
@@ -137,7 +151,11 @@ public class DeveloperController {
         var token="BNB".equalsIgnoreCase(in)?new WalletProperties.Token(SwapIntent.NATIVE,18):props.token(in);
         if(token==null) return List.of();
         var reasons=new ArrayList<>(store.constraints(tenant,p.id()).check(props,token.address(),text(request,"tokenOut"),token.toRaw(amount(request))));
-        reasons.addAll(store.budgetReasons(tenant,p.id(),"BNB".equalsIgnoreCase(in)?"BNB":props.symbol(in),token.toRaw(amount(request))));
+        String symbol="BNB".equalsIgnoreCase(in)?"BNB":props.symbol(in);BigInteger amount=token.toRaw(amount(request));
+        UsdValuation.Quote quote=null;
+        try {quote=quote(store.constraints(tenant,p.id()),symbol,amount);}
+        catch(DeveloperApiException e) {reasons.add(e.getMessage());}
+        reasons.addAll(store.budgetReasons(tenant,p.id(),symbol,amount,quote));
         return reasons;
     }
     @GetMapping("/policies/{id}/constraints") public Object getConstraints(@PathVariable String id,HttpServletRequest r) {
@@ -193,11 +211,14 @@ public class DeveloperController {
     @GetMapping("/capabilities") public Map<String,Object> capabilities() {
         var supported=new ArrayList<>(List.of("isolated_policy_sessions","token_unit_caps","slippage_limits","policy_evaluation","external_wallet_swap_intents","simulation","execution_records","developer_wallet_signin","developer_credentials","daily_token_limits","output_token_restrictions","protocol_restrictions"));
         var unavailable=new ArrayList<>(List.of("usd_limits","tenant_orders","production_execution","contract_enforced_swap_policies","safe","privy","cow_protocol"));
+        if(valuation!=null && valuation.configured()) {supported.add("usd_limits");unavailable.remove("usd_limits");}
         if(access!=null && access.fundingEnabled()) supported.add("session_wallet_funding");else unavailable.add("session_wallet_funding");
-        return Map.of("environment","sandbox","chainId",props.chainId(),"policyEnforcement","application", "walletAuthorization","external_eip712_signature",
+        var result=new LinkedHashMap<String,Object>(Map.of("environment","sandbox","chainId",props.chainId(),"policyEnforcement","application", "walletAuthorization","external_eip712_signature",
                 "supported",supported,"unavailable",unavailable,
                 "tokens",props.tokens(),"executionProviders",props.dexes().stream().map(WalletProperties.Dex::name).toList(),
-                "routing",engine.policy().routing(),"analyticsEnabled",telemetry!=null && telemetry.enabled());
+                "routing",engine.policy().routing(),"analyticsEnabled",telemetry!=null && telemetry.enabled()));
+        result.put("usdValuation",Map.of("sourceChainId",56,"configured",valuation!=null && valuation.configured(),"tokens",valuation==null?List.of():valuation.tokens(),"basis","live_oracle_reference_input","freshnessRequired",true));
+        return result;
     }
     @GetMapping(value="/openapi.json",produces="application/json") public ClassPathResource openapi() { return new ClassPathResource("static/developer-openapi.json"); }
     @PostMapping("/sandbox/sessions") public Map<String,Object> session(@RequestBody JsonNode body,HttpServletRequest r) {
@@ -253,6 +274,7 @@ public class DeveloperController {
         var result=new LinkedHashMap<String,Object>();
         result.put("id",row.id()); result.put("policyId",row.policyId()); result.put("policyVersion",row.policyVersion());
         result.put("status",row.status()); result.put("wallet",row.wallet()); result.put("draft",row.draft());
+        var admission=store.admission(row);if(admission!=null) result.put("spendingAdmission",admission);
         if(row.simulation()!=null) result.put("simulation",store.decode(row.simulation(),Object.class));
         if(row.execution()!=null) result.put("execution",store.decode(row.execution(),Object.class));
         return result;
@@ -287,7 +309,9 @@ public class DeveloperController {
         fields(body); requireFork();
         return write(r,"intents:execute",body,()->{
             var row=store.intent(principal(r,"intents:execute").tenant(),id); store.activePolicy(row);
-            store.start(row);
+            var constraints=store.constraints(row.tenant(),row.policyId());
+            var quote=quote(constraints,row.draft().tokenIn(),row.draft().intent().amountIn());
+            store.start(row,quote);
             var evidence = new ExecutionEvidence(props.chainId(), snapshot -> store.observedEvidence(row, snapshot));
             try {
                 var trade=Chain.observeTransactions(evidence,

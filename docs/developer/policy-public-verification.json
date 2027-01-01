@@ -1,0 +1,46 @@
+{
+  "testedAt": "2027-01-01T07:08:07.988Z",
+  "baseUrl": "https://demo.mandate.fund",
+  "wallet": "0x04F1d291d208544A660291484F8dB726793151f0",
+  "policyId": "a90ca4ec-cedf-4a50-b1bd-867ae504f69c",
+  "checks": [
+    "policy-locked constraints",
+    "real separate-account funding",
+    "two authorized drafts compete for one daily budget",
+    "rejected execution sends nothing",
+    "idempotent success counted once",
+    "actual allowlisted DEX execution",
+    "exact conservative spending totals"
+  ],
+  "ledger": {
+    "policyId": "a90ca4ec-cedf-4a50-b1bd-867ae504f69c",
+    "utcDay": "2027-01-01",
+    "accounting": "authorized_input_maximum",
+    "units": "raw_token_units",
+    "held": {},
+    "committed": {
+      "BNB": "10000000000000000",
+      "WBNB": "5000000000000000"
+    },
+    "unresolvedHoldsCarryForward": true
+  },
+  "executions": [
+    {
+      "id": "102095291987938072932262454099667773775027592792577032979236980469518533492595",
+      "status": "FILLED",
+      "route": "WBNB.deposit",
+      "transactionHashes": [
+        "0xb6fac9116cc339ec634a1423d9235607ec587c03e68509ef1ba493a92d81d162"
+      ]
+    },
+    {
+      "id": "109760199186726183410857971944643451789219682263588371983704320669382900315387",
+      "status": "FILLED",
+      "route": "PancakeSwap V2",
+      "transactionHashes": [
+        "0x7eb6706bfb4e816723ee0a59b045760e1cf44287ca7108db92f8ed79537807d2",
+        "0x01c8624d34a52dd2c92f595a64bbbf825a7d46ed6e2b422024f8f01aa0b602e3"
+      ]
+    }
+  ]
+}

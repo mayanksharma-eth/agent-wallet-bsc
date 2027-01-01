@@ -83,7 +83,7 @@ Developer credentials can create policies within their tenant. Every execution
 requires the named external wallet's signature. API keys cannot sign for a wallet.
 
 Amounts and caps are decimal strings; signed amounts and nonces are integer
-strings. Policies use sold-token units, not USD. SDK 0.2 source additionally supports conservative daily token budgets and output/provider restrictions.
+strings. Basic policies use sold-token units. SDK 0.2 adds conservative daily token budgets, oracle-valued USD inputs and output/provider restrictions.
 The server's routing mode and token/router allowlists still apply. A developer
 policy can further restrict spending, but cannot expand the shared server policy.
 
@@ -125,9 +125,9 @@ a guest policy decision against the deployed HTTPS API; no signing or execution
 is performed by that check. `prepack` always builds the distribution.
 
 
-## Source 0.2 preview: developer access and disposable funding
+## Developer access and disposable funding (0.2)
 
-The following additions are in source 0.2, separate from npm 0.1.0:
+Version 0.2 adds the following methods:
 `auth.challenge/verify/logout`, `keys.create/list/revoke`, and
 `sandbox.fundingChallenge/fund/fundingStatus`. See
 [onboarding](https://github.com/mayanksharma-eth/agent-wallet-bsc/blob/main/docs/developer/ONBOARDING.md).
@@ -137,7 +137,7 @@ because secrets are shown only once. An unknown funding outcome is reserved;
 query status and balances instead of changing keys to retry it.
 
 
-### Daily budgets and route restrictions (0.2 source preview)
+### Daily budgets and route restrictions (0.2)
 
 ```ts
 const extra = await mandate.policies.updateConstraints(policy.id, policy.version, {
@@ -155,3 +155,10 @@ disables daily caps; with entries, absent input tokens cannot be sold.
 Spending reports exact raw-unit strings for full authorized maxima. PARTIAL
 consumes its full authorization and UNKNOWN keeps its hold across UTC days and
 restarts. This is conservative admission accounting, not an actual-spend total.
+
+Optional `maxTradeUSD` and `dailyLimitUSD` strings in the constraints object use
+at most six fractional digits. Null disables a USD limit. `spending.usd` reports
+exact micro-USD, including unvalued prior admissions that can block new daily USD
+admission. `IntentResource.spendingAdmission` captures the peak reservation and
+latest admitted feed/block observation. See the backend
+[USD valuation guide](https://github.com/mayanksharma-eth/agent-wallet-bsc/blob/main/docs/developer/USD_VALUATION.md).

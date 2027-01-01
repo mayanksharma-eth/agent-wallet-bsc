@@ -29,10 +29,10 @@ Implemented and verified against the public backend:
 
 The backend release is `c8ddd9ae3366553cbcfecc5ced9e5c465038bf83`; the landing
 release is `9fb3c10a402d5913226622fff1117df361f19f58`. Public HTTP/SDK and compiled
-wallet integration passed. Native browser/mobile review is pending because the
-browser was being actively used during the verification attempt.
+wallet integration passed. DOM browser review was subsequently completed using an isolated headless Chrome
+profile, including mobile import, cancellation and actual signed fork settlement.
 
-## Locally verified — daily token reservations and route constraints
+## Deployed on 2027-01-01 — daily token reservations and route constraints
 
 - Atomic per-policy SQL admission and durable conservative input ledger.
 - HELD reservations survive unknown outcomes, process restarts and UTC boundaries.
@@ -41,7 +41,22 @@ browser was being actively used during the verification attempt.
 - Optional locked guest constraints, source SDK methods and landing controls.
 - 82 Java tests, 19 offline SDK tests, packed consumer and actual funded fork
   wrap/rejected second admission/allowlisted swap passed. Full app restart
-  preserved the ledger and exhausted-budget rejection. Public rollout follows.
+  preserved the ledger and exhausted-budget rejection. Public funded integration
+  passed on backend 6868eb1; landing 7a5197e is live.
+
+## Locally verified — oracle-reference USD budgets
+
+- Read-only BSC price observation, block-pinned metadata/round checks, freshness,
+  precise upward rounding and no fixed stablecoin peg or stale-price fallback.
+- Atomic cross-token micro-USD admission, historical unvalued-input blocking,
+  final pre-send revaluation and conservative peak reservations.
+- Captured feed/block/round evidence, source SDK support and USD landing controls.
+- 89 Java tests, 20 offline SDK tests and a real funded fork USD-limited wrap
+  passed; the next USD admission sent nothing. The oracle answer and block were
+  independently matched through read-only BSC RPC. Public rollout follows.
+- Isolated desktop/mobile DOM test passed with trusted signature approval,
+  cancellation and actual route-restricted settlement; mobile spacing refinement
+  was visually inspected and its final DOM run passed.
 
 ## Next dependent increments
 

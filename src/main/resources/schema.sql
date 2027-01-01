@@ -153,3 +153,6 @@ CREATE TABLE IF NOT EXISTS developer_spending (
   state VARCHAR(16) NOT NULL, created_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS developer_spending_policy ON developer_spending(tenant,policy_id,bucket_day,state);
+
+ALTER TABLE developer_spending ADD COLUMN IF NOT EXISTS usd_micro VARCHAR(80);
+ALTER TABLE developer_spending ADD COLUMN IF NOT EXISTS valuation CLOB;

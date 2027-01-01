@@ -130,7 +130,7 @@ into WBNB, via action `wrap`.
 Read-only evaluation returns a **preflight**, not a simulation, quote, authorization
 or guarantee of execution. It checks token membership, amount and proposed
 slippage using the same policy checks; the server's baseline policy also applies
-during intent creation/execution. There is no USD valuation, threshold auto-approval,
+during intent creation/execution. There is no threshold auto-approval,
 transfer execution or arbitrary recipient support. Unknown request fields are
 rejected rather than silently ignored.
 
@@ -340,3 +340,7 @@ It is installed atomically with the initial policy, version 1. Guests can read
 constraints/spending but cannot change them. SDK 0.2 source supports
 `policies.constraints/updateConstraints/spending` and the second createSession
 argument `{constraints}`; the registry's 0.1 release does not include these methods.
+
+USD max-trade/daily limits, feed freshness, coverage, evidence and conservative
+revaluation are described in [USD_VALUATION.md](USD_VALUATION.md). USD limits use
+exact micro-USD and never assume a stablecoin peg.

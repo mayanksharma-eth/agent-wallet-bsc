@@ -74,6 +74,21 @@ public class WalletService {
     private final PolicyEngine policy;
     private final Store store;
     private DeveloperStore developerStore;
+    private UsdValuation valuation;
+    @org.springframework.beans.factory.annotation.Autowired
+    void valuation(UsdValuation valuation) {this.valuation=valuation;}
+    private String budgetCheckpoint(SwapIntent intent,String wallet,boolean developerAdmission) {
+        if(!developerAdmission || developerStore==null) return null;
+        try {
+            var binding=developerStore.executionBinding(intent,wallet,true);
+            if(binding.constraints().usdLimited()) {
+                if(valuation==null) return "Fresh USD valuation is unavailable at the execution checkpoint.";
+                String token=SwapIntent.NATIVE.equalsIgnoreCase(intent.tokenIn())?"BNB":props.symbol(intent.tokenIn());
+                developerStore.refreshBudget(intent,wallet,valuation.quote(token,intent.amountIn()));
+            }
+            return null;
+        } catch(DeveloperApiException e) {return e.getMessage();}
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     void developerStore(DeveloperStore store) { this.developerStore = store; }
@@ -313,7 +328,7 @@ public class WalletService {
         DeveloperConstraints constraints=binding==null?DeveloperConstraints.unrestricted():binding.constraints();
         var exclusions=constraints.check(props,intent.tokenIn(),intent.tokenOut(),intent.amountIn());
         if(!exclusions.isEmpty()) return record(me,intent,"BLOCKED",null,null,null,String.join("; ",exclusions));
-        if (SwapIntent.NATIVE.equalsIgnoreCase(intent.tokenIn())) return wrap(me, intent, boundPolicy);
+        if (SwapIntent.NATIVE.equalsIgnoreCase(intent.tokenIn())) return wrap(me, intent, boundPolicy,developerAdmission);
 
         Progress.run("policy", "Fresh quotes from every solver, then token allowlist, per-trade cap, slippage, deadline and nonce");
 
@@ -348,6 +363,8 @@ public class WalletService {
             }
             plan = partial.get();
         }
+        String budgetFailure=budgetCheckpoint(intent,me.wallet(),developerAdmission);
+        if(budgetFailure!=null) return record(me,intent,"BLOCKED",null,null,null,budgetFailure);
         if (!store.useNonce(intent.nonce())) {
             Progress.fail("nonce", "Nonce already used: replay");
             return record(me, intent, "BLOCKED", plan, null, null, "nonce " + intent.nonce() + " was already used (replay)");
@@ -360,7 +377,7 @@ public class WalletService {
      * The signature is already checked. Policy (BNB per-trade cap, deadline, nonce, tokenOut WBNB), burn the nonce,
      * simulate WBNB.deposit with the BNB attached, send it, and count what the receipt's Deposit event says arrived.
      */
-    private Trade wrap(Chain me, SwapIntent intent, WalletProperties.Policy boundPolicy) {
+    private Trade wrap(Chain me, SwapIntent intent, WalletProperties.Policy boundPolicy,boolean developerAdmission) {
         Progress.run("policy", "BNB per-trade cap, deadline and nonce; a wrap pays exactly 1 WBNB per BNB");
         String amount = BNB.format(intent.amountIn()) + " BNB";
         var reasons = new ArrayList<>(policy.check(intent, intent.amountIn(), Instant.now().getEpochSecond(),
@@ -377,6 +394,8 @@ public class WalletService {
         }
         Progress.ok("policy", "All checks passed", Map.of("cap", policy.policy().perTradeCap().get("BNB") + " BNB",
                 "maxSlippage", "0% (1 WBNB per BNB)", "routing", "wrap", "plan", "WBNB.deposit"));
+        String budgetFailure=budgetCheckpoint(intent,me.wallet(),developerAdmission);
+        if(budgetFailure!=null) return record(me,intent,"BLOCKED",null,null,null,budgetFailure);
         if (!store.useNonce(intent.nonce())) {
             Progress.fail("nonce", "Nonce already used: replay");
             return record(me, intent, "BLOCKED", null, null, null, null, "nonce " + intent.nonce() + " was already used (replay)");

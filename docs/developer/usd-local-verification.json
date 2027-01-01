@@ -1,0 +1,62 @@
+{
+  "testedAt": "2027-01-01T07:16:01.484Z",
+  "baseUrl": "http://127.0.0.1:18081",
+  "wallet": "0xaCa02333f5C27590b8d0B612D165dE53735c83fD",
+  "policyId": "df9a2a68-d811-40ba-9b87-1b2c0b268b75",
+  "checks": [
+    "fresh read-only BSC oracle valuation",
+    "uncovered token fails closed",
+    "private-fork-only EIP-712 authorization",
+    "actual funded wrap settlement",
+    "independently matched oracle block/answer",
+    "second USD admission rejected without sending",
+    "exact conservative micro-USD ledger"
+  ],
+  "amount": "0.000865703908499644",
+  "admission": {
+    "utcDay": "2027-01-01",
+    "token": "BNB",
+    "amountRaw": "865703908499644",
+    "state": "COMMITTED",
+    "usdMicro": "399920",
+    "valuation": {
+      "token": "BNB",
+      "amountRaw": "865703908499644",
+      "usdMicro": "399920",
+      "sourceChainId": 56,
+      "price": {
+        "feed": "0x0567F2323251f0Aab15c8dFb1967E4e8A7D42aeE",
+        "description": "BNB / USD",
+        "answer": "46195903872",
+        "decimals": 8,
+        "roundId": "55340232221132374812",
+        "updatedAt": 1798787759,
+        "observedAt": 1798787759,
+        "blockNumber": "142709879",
+        "blockHash": "0x13a76d333d1c5d02d076a6649e19c981119c43d25ff8d90639cc7500c6a3b9f8",
+        "blockTimestamp": 1798787759,
+        "maxAgeSeconds": 60
+      }
+    }
+  },
+  "ledger": {
+    "policyId": "df9a2a68-d811-40ba-9b87-1b2c0b268b75",
+    "utcDay": "2027-01-01",
+    "accounting": "authorized_input_maximum",
+    "units": "raw_token_units",
+    "held": {},
+    "committed": {
+      "BNB": "865703908499644"
+    },
+    "unresolvedHoldsCarryForward": true,
+    "usd": {
+      "units": "micro_usd",
+      "held": "0",
+      "committed": "399920",
+      "unvaluedAdmissions": 0
+    }
+  },
+  "transactionHashes": [
+    "0x9e9bc844ef98ff35a1cc6a3e29b8713b19660aacdb74470fdfc41cf56f64c64a"
+  ]
+}

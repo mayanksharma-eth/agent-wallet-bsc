@@ -15,12 +15,15 @@ export interface PolicyConstraints {
   dailyTokenCap?: Record<string, string>;
   allowedOutputTokens?: string[] | null;
   allowedProtocols?: string[] | null;
+  maxTradeUSD?: string | null;
+  dailyLimitUSD?: string | null;
 }
 export interface PolicyConstraintsResource { policyId: string; policyVersion: number; constraints: PolicyConstraints }
 /** Conservative maximum authorized input, not a measured wallet balance or actual input-spent total. */
 export interface PolicySpending {
   policyId: string; utcDay: string; accounting: "authorized_input_maximum"; units: "raw_token_units";
   held: Record<string, string>; committed: Record<string, string>; unresolvedHoldsCarryForward: true;
+  usd?: { units: "micro_usd"; held: string; committed: string; unvaluedAdmissions: number };
 }
 export interface Intent {
   action: "swap" | "wrap";
@@ -71,9 +74,17 @@ export interface ExecutionRecord {
   recordType: "application"; chainId: 31337; settlementStatus: string;
   trade?: Trade; message?: string; chainEvidence?: ChainEvidence;
 }
+export interface SpendingAdmission {
+  utcDay: string; token: string; amountRaw: string; state: "HELD" | "COMMITTED" | "RELEASED";
+  usdMicro?: string;
+  valuation?: { token: string; amountRaw: string; usdMicro: string; sourceChainId: 56; price: {
+    feed: string; description: string; answer: string; decimals: number; roundId: string;
+    updatedAt: number; observedAt: number; blockNumber: string; blockHash: string; blockTimestamp: number; maxAgeSeconds: number;
+  } };
+}
 export interface IntentResource {
   id: string; policyId: string; policyVersion: number; status: ExecutionStatus; wallet: string;
-  draft: SwapDraft; simulation?: SimulationResult; execution?: ExecutionRecord;
+  draft: SwapDraft; simulation?: SimulationResult; execution?: ExecutionRecord; spendingAdmission?: SpendingAdmission;
 }
 export interface AuthorizationPayload {
   domain: { name: "AgentWallet"; version: "1"; chainId: 31337 };
@@ -100,6 +111,7 @@ export interface Capabilities {
   tokens: Record<string, { address: string; decimals: number }>; executionProviders: string[];
   routing: "best" | "split" | "competition";
   analyticsEnabled: boolean;
+  usdValuation?: { sourceChainId: 56; configured: boolean; tokens: string[]; basis: "live_oracle_reference_input"; freshnessRequired: true };
 }
 export interface Page<T> { items: T[]; offset: number; limit: number; hasMore: boolean }
 export interface MandateOptions {
@@ -155,7 +167,7 @@ function config(input: PolicyConfiguration): PolicyConfiguration {
 }
 function constraints(input: PolicyConstraints): PolicyConstraints {
   const v = record(input);
-  if (Object.keys(v).some(k => !["dailyTokenCap", "allowedOutputTokens", "allowedProtocols"].includes(k))) invalid("Unsupported constraint field");
+  if (Object.keys(v).some(k => !["dailyTokenCap", "allowedOutputTokens", "allowedProtocols", "maxTradeUSD", "dailyLimitUSD"].includes(k))) invalid("Unsupported constraint field");
   const result: PolicyConstraints = { dailyTokenCap: {}, allowedOutputTokens: null, allowedProtocols: null };
   if (v.dailyTokenCap !== undefined) {
     const caps = record(v.dailyTokenCap);
@@ -170,6 +182,11 @@ function constraints(input: PolicyConstraints): PolicyConstraints {
     const values = stringArray(v[field]);
     if (values.length > 64 || new Set(values).size !== values.length || values.some(x => !x || x.length > 80)) invalid("Invalid or duplicate constraint allowlist entry");
     result[field] = [...values];
+  }
+  for (const field of ["maxTradeUSD", "dailyLimitUSD"] as const) {
+    if (v[field] === undefined) continue;
+    if (v[field] !== null && (typeof v[field] !== "string" || !/^[0-9]{1,12}(\.[0-9]{1,6})?$/.test(v[field] as string))) invalid("USD limits require exact non-negative decimal strings with at most 6 fractional digits");
+    result[field] = v[field] as string | null;
   }
   return result;
 }
@@ -189,7 +206,13 @@ function spending(value: unknown): PolicySpending {
     }
     return result;
   };
-  return { policyId: requireString(v.policyId), utcDay: v.utcDay as string, accounting: "authorized_input_maximum", units: "raw_token_units", held: amounts(v.held), committed: amounts(v.committed), unresolvedHoldsCarryForward: true };
+  const result: PolicySpending = { policyId: requireString(v.policyId), utcDay: v.utcDay as string, accounting: "authorized_input_maximum", units: "raw_token_units", held: amounts(v.held), committed: amounts(v.committed), unresolvedHoldsCarryForward: true };
+  if (v.usd !== undefined) {
+    const usd = record(v.usd), exact = amounts({ held: usd.held, committed: usd.committed });
+    if (usd.units !== "micro_usd" || requireInteger(usd.unvaluedAdmissions) < 0) throw new MandateError("Invalid USD accounting", "INVALID_RESPONSE");
+    result.usd = { units: "micro_usd", held: requireString(exact.held), committed: requireString(exact.committed), unvaluedAdmissions: usd.unvaluedAdmissions as number };
+  }
+  return result;
 }
 function intent<T extends EvaluationIntent>(input: T, evaluation = false): T {
   if (!input || !(evaluation ? ["swap", "wrap", "transfer"] : ["swap", "wrap"]).includes(input.action) || typeof input.tokenIn !== "string" || typeof input.tokenOut !== "string") invalid("Invalid intent");
@@ -265,12 +288,30 @@ function chainEvidence(value: unknown): ChainEvidence {
   return { source: "rpc", chainId: 31337, observedAt: v.observedAt as string, coverage: "observed_transactions",
     completeness: v.completeness as ChainEvidence["completeness"], gasUsed, transactions };
 }
+function spendingAdmission(value: unknown): SpendingAdmission {
+  const v = record(value), state = requireString(v.state);
+  const raw = (input: unknown): string => { const text = requireString(input); if (!/^[0-9]+$/.test(text)) throw new MandateError("Invalid exact admission quantity", "INVALID_RESPONSE"); return text; };
+  if (!["HELD", "COMMITTED", "RELEASED"].includes(state) || !/^\d{4}-\d{2}-\d{2}$/.test(requireString(v.utcDay))) throw new MandateError("Invalid admission state", "INVALID_RESPONSE");
+  const result: SpendingAdmission = { utcDay: v.utcDay as string, token: requireString(v.token), amountRaw: raw(v.amountRaw), state: state as SpendingAdmission["state"] };
+  if (v.usdMicro !== undefined) result.usdMicro = raw(v.usdMicro);
+  if (v.valuation !== undefined) {
+    const q = record(v.valuation), p = record(q.price);
+    if (q.sourceChainId !== 56 || q.token !== result.token || q.amountRaw !== result.amountRaw || !/^0x[0-9a-fA-F]{40}$/.test(requireString(p.feed)) || !/^0x[0-9a-fA-F]{64}$/.test(requireString(p.blockHash))) throw new MandateError("Invalid USD observation source", "INVALID_RESPONSE");
+    const decimals = requireInteger(p.decimals);
+    if (decimals < 0 || decimals > 18 || BigInt(raw(p.answer)) <= 0n) throw new MandateError("Invalid USD feed answer", "INVALID_RESPONSE");
+    result.valuation = { token: result.token, amountRaw: result.amountRaw, usdMicro: raw(q.usdMicro), sourceChainId: 56, price: {
+      feed: p.feed as string, description: requireString(p.description), answer: raw(p.answer), decimals, roundId: raw(p.roundId), updatedAt: requireInteger(p.updatedAt), observedAt: requireInteger(p.observedAt), blockNumber: raw(p.blockNumber), blockHash: p.blockHash as string, blockTimestamp: requireInteger(p.blockTimestamp), maxAgeSeconds: requireInteger(p.maxAgeSeconds),
+    } };
+  }
+  return result;
+}
 function resource(value: unknown): IntentResource {
   const v = record(value), d = record(v.draft);
   const status = requireString(v.status) as ExecutionStatus;
   if (!["DRAFT", "AUTHORIZED", "EXECUTING", "FILLED", "PARTIAL", "BLOCKED", "UNKNOWN"].includes(status)) throw new MandateError("Unsupported execution status", "INVALID_RESPONSE");
   const draft: SwapDraft = { id: requireString(d.id), tokenIn: requireString(d.tokenIn), tokenOut: requireString(d.tokenOut), amountIn: requireString(d.amountIn), minOut: requireString(d.minOut), quotedOut: requireString(d.quotedOut), route: requireString(d.route), slippage: requireString(d.slippage), partial: requireBoolean(d.partial), deadline: requireInteger(d.deadline), domain: requireString(d.domain), intent: swapIntent(d.intent), wallet: requireString(d.wallet) };
   const result: IntentResource = { id: requireString(v.id), policyId: requireString(v.policyId), policyVersion: requireInteger(v.policyVersion), wallet: requireString(v.wallet), status, draft };
+  if (v.spendingAdmission !== undefined) result.spendingAdmission = spendingAdmission(v.spendingAdmission);
   if (v.simulation !== undefined) result.simulation = simulation(v.simulation);
   if (v.execution !== undefined) {
     const e = record(v.execution);
@@ -481,7 +522,13 @@ export class Mandate {
       const v = record(value), tokens = record(v.tokens);
       if (v.environment !== "sandbox" || v.chainId !== 31337 || v.policyEnforcement !== "application" || v.walletAuthorization !== "external_eip712_signature" || !["best", "split", "competition"].includes(requireString(v.routing))) throw new MandateError("Unsupported server capabilities", "INVALID_RESPONSE");
       for (const token of Object.values(tokens)) { const t = record(token); requireString(t.address); requireInteger(t.decimals); }
-      return { environment: "sandbox", chainId: 31337, policyEnforcement: "application", walletAuthorization: "external_eip712_signature", supported: stringArray(v.supported), unavailable: stringArray(v.unavailable), tokens: tokens as Capabilities["tokens"], executionProviders: stringArray(v.executionProviders), routing: v.routing as Capabilities["routing"], analyticsEnabled: v.analyticsEnabled === undefined ? false : requireBoolean(v.analyticsEnabled) };
+      const result: Capabilities = { environment: "sandbox", chainId: 31337, policyEnforcement: "application", walletAuthorization: "external_eip712_signature", supported: stringArray(v.supported), unavailable: stringArray(v.unavailable), tokens: tokens as Capabilities["tokens"], executionProviders: stringArray(v.executionProviders), routing: v.routing as Capabilities["routing"], analyticsEnabled: v.analyticsEnabled === undefined ? false : requireBoolean(v.analyticsEnabled) };
+      if (v.usdValuation !== undefined) {
+        const usd = record(v.usdValuation);
+        if (usd.sourceChainId !== 56 || usd.basis !== "live_oracle_reference_input" || usd.freshnessRequired !== true) throw new MandateError("Unsupported USD valuation capability", "INVALID_RESPONSE");
+        result.usdValuation = { sourceChainId: 56, configured: requireBoolean(usd.configured), tokens: stringArray(usd.tokens), basis: "live_oracle_reference_input", freshnessRequired: true };
+      }
+      return result;
     });
   }
 }

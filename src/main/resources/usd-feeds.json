@@ -1,0 +1,7 @@
+[
+  {"symbol":"BNB","address":"0x0567F2323251f0Aab15c8dFb1967E4e8A7D42aeE","description":"BNB / USD","decimals":8,"maxAgeSeconds":60},
+  {"symbol":"WBNB","address":"0x0567F2323251f0Aab15c8dFb1967E4e8A7D42aeE","description":"BNB / USD","decimals":8,"maxAgeSeconds":60},
+  {"symbol":"USDT","address":"0xB97Ad0E74fa7d920791E90258a6e2085088b4320","description":"USDT / USD","decimals":8,"maxAgeSeconds":1200,"maximumAnswerExclusive":"105000000"},
+  {"symbol":"USDC","address":"0x51597f405303C4377E36123cBc172b13269EA163","description":"USDC / USD","decimals":8,"maxAgeSeconds":1200,"maximumAnswerExclusive":"105000000"},
+  {"symbol":"CAKE","address":"0xB6064eD41d4f67e353768aA239cA86f4F73665a1","description":"CAKE / USD","decimals":8,"maxAgeSeconds":120}
+]

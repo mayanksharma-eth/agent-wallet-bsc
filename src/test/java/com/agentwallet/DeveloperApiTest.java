@@ -29,7 +29,7 @@ class DeveloperApiTest {
     static final String POLICY="{\"maxSlippageBps\":50,\"perTradeCap\":{\"WBNB\":\"1\",\"BNB\":\"1\"},\"routing\":\"best\"}";
     static final String REQUEST="{\"action\":\"swap\",\"tokenIn\":\"WBNB\",\"tokenOut\":\"USDT\",\"amount\":\"2\",\"slippageBps\":30}";
     final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
-    MockMvc api; DeveloperStore store; JdbcClient db; org.springframework.jdbc.datasource.DataSourceTransactionManager manager; PolicyEngine engine; WalletService wallet; Chain chain,visitor;
+    MockMvc api; DeveloperController controller; DeveloperStore store; JdbcClient db; org.springframework.jdbc.datasource.DataSourceTransactionManager manager; PolicyEngine engine; WalletService wallet; Chain chain,visitor;
     @BeforeEach void setup() throws Exception {
         var ds=new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1");
         new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(ds);
@@ -40,7 +40,7 @@ class DeveloperApiTest {
         when(visitor.dryRun(anyList(),anyList(),any(),anyString())).thenReturn(ONE);
         var signer=new IntentSigner(31337,Credentials.create(ANVIL0_KEY));
         wallet=new WalletService(props(),chain,null,signer,engine,new Store(db)); wallet.developerStore(store);
-        var controller=new DeveloperController(store,engine,props(),wallet,signer,chain,"https://demo.mandate.fund");
+        controller=new DeveloperController(store,engine,props(),wallet,signer,chain,"https://demo.mandate.fund");
         controller.telemetry(new DeveloperTelemetry(db,true));
         var scopes=Set.of("policies:read","policies:write","policies:evaluate","intents:read","intents:write","intents:simulate","intents:authorize","intents:execute","executions:read");
         String keys=json.writeValueAsString(List.of(new DeveloperApiFilter.ApiKey(DeveloperStore.hash("alpha"),"tenant_a",scopes),
@@ -342,7 +342,7 @@ class DeveloperApiTest {
     }
     @Test void constraintValidationRejectsUnknownsAndEmptyAllowlistsDenyTheAction() throws Exception {
         String p=policy();
-        for(String bad:List.of("{\"dailyLimitUSD\":\"10\"}","{\"dailyTokenCap\":{\"XYZ\":\"1\"}}","{\"dailyTokenCap\":{\"BNB\":1}}",
+        for(String bad:List.of("{\"autoApproveUSD\":\"10\"}","{\"dailyTokenCap\":{\"XYZ\":\"1\"}}","{\"dailyTokenCap\":{\"BNB\":1}}",
                 "{\"allowedProtocols\":[\"arbitrary router\"]}","{\"allowedOutputTokens\":[\"WBNB\",\"wbnb\"]}")) setConstraints(p,1,bad,"alpha",400);
         setConstraints(p,1,"{\"allowedOutputTokens\":[]}","alpha",200);
         var decision=response(postJson("/v1/policies/"+p+"/evaluate","{\"intent\":{\"action\":\"wrap\",\"tokenIn\":\"BNB\",\"tokenOut\":\"WBNB\",\"amount\":\"1\"}}","alpha",null),200);
@@ -396,6 +396,54 @@ class DeveloperApiTest {
         assertThat(store.spendingView("tenant_a",p).get("committed")).isEqualTo(Map.of("BNB",ONE.toString()));
         setConstraints(p,1,"{\"dailyTokenCap\":{\"BNB\":\"2\"}}","alpha",200);
         assertThat(store.budgetReasons("tenant_a",p,"BNB",BigInteger.ONE)).isNotEmpty();
+    }
+
+    UsdValuation.Quote usd(String token,BigInteger raw,String micro) {
+        long now=DeveloperStore.now();return new UsdValuation.Quote(token,raw.toString(),micro,
+                new UsdValuation.Price("0x"+"c".repeat(40),"BNB / USD","50000000000",8,"10",now,now,"100","0x"+"d".repeat(64),now,60),56);
+    }
+    @Test void usdAdmissionRequiresFreshPriceAndCountsReservedInputsAcrossTokens() throws Exception {
+        var valuation=mock(UsdValuation.class,withSettings().mockMaker(org.mockito.MockMakers.SUBCLASS));
+        when(valuation.quote(anyString(),any())).thenAnswer(c->usd(c.getArgument(0),c.getArgument(1),"500000000"));controller.valuation(valuation);
+        String p=policy();setConstraints(p,1,"{\"maxTradeUSD\":\"600\",\"dailyLimitUSD\":\"750\"}","alpha",200);
+        String a=draft(p),b=draft(p);authorize(a);authorize(b);
+        var quote=usd("BNB",ONE,"500000000");
+        assertThatThrownBy(()->store.start(store.intent("tenant_a",a))).hasMessageContaining("Fresh USD valuation");
+        assertThat(store.intent("tenant_a",a).status()).isEqualTo("AUTHORIZED");
+        store.start(store.intent("tenant_a",a),quote);
+        assertThatThrownBy(()->store.start(store.intent("tenant_a",b),quote)).hasMessageContaining("Daily USD budget");
+        store.finish(store.intent("tenant_a",a),"UNKNOWN",Map.of());
+        assertThat(store.spendingView("tenant_a",p).get("usd")).isEqualTo(Map.of("units","micro_usd","held","500000000","committed","0","unvaluedAdmissions",0));
+        assertThat(store.admission(store.intent("tenant_a",a)).get("usdMicro")).isEqualTo("500000000");
+        assertThat(store.admission(store.intent("tenant_a",a)).toString()).contains("sourceChainId=56");
+    }
+    @Test void enablingUsdAfterUnvaluedSpendingCannotResetOrInventEarlierValuations() throws Exception {
+        String p=policy(),a=draft(p);authorize(a);store.start(store.intent("tenant_a",a));store.finish(store.intent("tenant_a",a),"FILLED",Map.of());
+        setConstraints(p,1,"{\"dailyLimitUSD\":\"1000\"}","alpha",200);
+        assertThat(store.budgetReasons("tenant_a",p,"BNB",ONE,usd("BNB",ONE,"500000000"))).anyMatch(r->r.contains("unvalued prior admissions"));
+        assertThat(store.spendingView("tenant_a",p).get("usd")).isEqualTo(Map.of("units","micro_usd","held","0","committed","0","unvaluedAdmissions",1));
+        assertThat(store.budgetReasons("tenant_a",p,"WBNB",ONE,usd("WBNB",ONE,"500000000"))).isNotEmpty();
+    }
+
+    @Test void finalCheckpointRepricesTheReservationAndLatePriceRejectionSendsNothing() throws Exception {
+        var atAdmission=mock(UsdValuation.class,withSettings().mockMaker(org.mockito.MockMakers.SUBCLASS));
+        when(atAdmission.quote(anyString(),any())).thenAnswer(c->usd(c.getArgument(0),c.getArgument(1),"500000000"));controller.valuation(atAdmission);
+        var atSend=mock(UsdValuation.class,withSettings().mockMaker(org.mockito.MockMakers.SUBCLASS));
+        when(atSend.quote(anyString(),any())).thenAnswer(c->usd(c.getArgument(0),c.getArgument(1),"800000000"));wallet.valuation(atSend);
+        String p=policy();setConstraints(p,1,"{\"maxTradeUSD\":\"600\",\"dailyLimitUSD\":\"750\"}","alpha",200);
+        String a=draft(p);authorize(a);
+        var result=response(postJson("/v1/intents/"+a+"/execute","{}","alpha","usd-late-price"),200);
+        assertThat(result.get("status").asText()).isEqualTo("BLOCKED");
+        assertThat(result.at("/spendingAdmission/state").asText()).isEqualTo("RELEASED");
+        assertThat(result.at("/execution/trade/reasons").asText()).contains("maxTradeUSD");
+        verify(visitor,never()).send(anyString(),anyString(),any());
+        assertThat(new Store(db).nonceUsed(store.intent("tenant_a",a).draft().intent().nonce())).isFalse();
+        String b=draft(p);authorize(b);store.start(store.intent("tenant_a",b),usd("BNB",ONE,"500000000"));
+        var intent=store.intent("tenant_a",b).draft().intent();
+        store.refreshBudget(intent,VISITOR,usd("BNB",ONE,"550000000"));
+        store.refreshBudget(intent,VISITOR,usd("BNB",ONE,"450000000"));
+        assertThat(store.admission(store.intent("tenant_a",b)).get("usdMicro")).isEqualTo("550000000");
+        assertThat(store.admission(store.intent("tenant_a",b)).get("valuation").toString()).contains("usdMicro=450000000");
     }
 
 }

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 — source preview, not yet published
+## 0.2.0 — 2027-01-01
 
 - Wallet ownership sign-in and management-session sign-out.
 - Scoped app-key creation, paginated metadata and immediate revocation.
@@ -8,6 +8,7 @@
 - One-time secrets stay out of persisted idempotency responses.
 - Daily token reservations, spending reads and versioned output/provider constraints.
 - Optional immutable constraints at guest-session creation.
+- Fresh oracle-reference USD constraints, conservative micro-USD totals and captured admission evidence.
 
 
 ## 0.1.0 — 2026-12-30

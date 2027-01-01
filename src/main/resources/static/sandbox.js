@@ -17,7 +17,7 @@ let walletProvider, disposableProvider;
 async function api(path, body, idempotencyKey) {
   const response = await fetch('/v1' + path, { method: body === undefined ? 'GET' : 'POST',
     headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(body !== undefined && (path.startsWith('/intents') || path === '/sandbox/funding') ? { 'Idempotency-Key': idempotencyKey || crypto.randomUUID() } : {}), ...(credential ? { Authorization: 'Bearer ' + credential } : {}) },
-    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(path === '/sandbox/funding' ? 180000 : 15000), redirect: 'error', credentials: 'omit', cache: 'no-store' });
+    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(path === '/sandbox/funding' || path === '/intents' || path.endsWith('/simulate') || path.endsWith('/execute') ? 180000 : 15000), redirect: 'error', credentials: 'omit', cache: 'no-store' });
   const value = await response.json();
   if (!response.ok) throw new Error(value.error?.message || 'The backend is unavailable. Create a fresh sandbox session.');
   return value;
@@ -47,7 +47,7 @@ async function evaluate() {
     $('decision').textContent = decision.allowed ? 'Allowed by this policy preflight. A wallet signature and execution checks are still required.' : 'Request rejected by your policy.';
     $('reasons').replaceChildren(...decision.reasons.map(reason => { const li = document.createElement('li'); li.textContent = reason; return li; }));
     $('exchange').textContent = 'POST /v1' + path + '\nAuthorization: Bearer <session credential omitted>\n\n' + JSON.stringify({ intent }, null, 2) + '\n\n' + JSON.stringify(decision, null, 2);
-    $('example').textContent = 'import { Mandate } from "mandate-fund-sdk";\n\nconst mandate = new Mandate({\n  environment: "sandbox",\n  apiKey: process.env.MANDATE_API_KEY,\n  baseUrl: ' + JSON.stringify(location.origin) + '\n});\nconst policy = await mandate.policies.create(' + JSON.stringify(policy.configuration, null, 2) + ');\nconst decision = await mandate.policies.evaluate({\n  policyId: policy.id,\n  intent: ' + JSON.stringify(intent, null, 2) + '\n});\nconsole.log(decision);';
+    $('example').textContent = 'import { Mandate } from "mandate-fund-sdk";\n\nconst mandate = new Mandate({\n  environment: "sandbox",\n  apiKey: process.env.MANDATE_API_KEY,\n  baseUrl: ' + JSON.stringify(location.origin) + '\n});\nconst policy = await mandate.policies.create(' + JSON.stringify(policy.configuration, null, 2) + ');\n' + (constraints && Object.values(constraints).some(value => value !== null && (Array.isArray(value) || typeof value !== 'object' || Object.keys(value).length)) ? 'await mandate.policies.updateConstraints(policy.id, policy.version, ' + JSON.stringify(constraints, null, 2) + ');\n' : '') + 'const decision = await mandate.policies.evaluate({\n  policyId: policy.id,\n  intent: ' + JSON.stringify(intent, null, 2) + '\n});\nconsole.log(decision);';
     track('policy_evaluated'); if (!decision.allowed) track('first_policy_rejection');
   } catch (error) { $('decision').textContent = error.message; }
   finally { button.disabled = false; lockInputs(false); }
@@ -148,14 +148,30 @@ function showFunding(value) {
   $('fundWallet').disabled = fundingUsed || !fundingEnabled || !walletAddress;
 }
 $('fundedExample').addEventListener('click', async () => {
+  try {
   const raw = value => { const [whole, fraction = ''] = value.split('.'); return BigInt(whole + fraction.padEnd(18, '0')); };
   const sample = (cap, ceiling) => cap && raw(cap) > 0n ? raw(cap) < raw(ceiling) ? cap : ceiling : undefined;
-  const swap = sample(policy.configuration.perTradeCap.WBNB, '0.01');
-  const wrap = sample(policy.configuration.perTradeCap.BNB, '0.01');
+  const ledger = await api('/policies/' + encodeURIComponent(policy.id) + '/spending');
+  const amount = (token, ceiling) => {
+    let result = sample(policy.configuration.perTradeCap[token], ceiling);
+    if (!result) return undefined;
+    if (Object.keys(constraints?.dailyTokenCap || {}).length) {
+      const cap = constraints.dailyTokenCap[token]; if (!cap) return undefined;
+      const remaining = raw(cap) - BigInt(ledger.held[token] || '0') - BigInt(ledger.committed[token] || '0');
+      if (remaining <= 0n) return undefined;
+      if (remaining < raw(result)) result = (remaining / 10n ** 18n).toString() + '.' + (remaining % 10n ** 18n).toString().padStart(18, '0');
+    }
+    return result;
+  };
+  const outputs = constraints?.allowedOutputTokens;
+  const protocols = constraints?.allowedProtocols;
+  const swap = (!outputs || outputs.includes('USDT')) && (!protocols || protocols.some(name => name !== 'WBNB.deposit')) ? amount('WBNB', '0.01') : undefined;
+  const wrap = (!outputs || outputs.includes('WBNB')) && (!protocols || protocols.includes('WBNB.deposit')) ? amount('BNB', '0.01') : undefined;
   if (!fundingReady || (!swap && !wrap)) { $('fundingMessage').textContent = 'Your policy does not allow a funded input asset. Create a new session with a positive BNB or WBNB cap.'; return; }
   $('action').value = swap ? 'swap' : 'wrap'; $('tokenIn').value = swap ? 'WBNB' : 'BNB'; $('tokenOut').value = swap ? 'USDT' : 'WBNB';
   $('amount').value = swap || wrap; $('slippage').value = swap ? policy.configuration.maxSlippageBps : 0;
   await evaluate();
+  } catch (error) { $('fundingMessage').textContent = error.message; }
 });
 $('fundingStatus').addEventListener('click', async () => {
   try { showFunding(await api('/sandbox/funding')); }
@@ -217,6 +233,10 @@ $('execute').addEventListener('click', async () => {
 $('executionStatus').addEventListener('click', async () => {
   try { if (currentIntent) { const result = await api('/intents/' + encodeURIComponent(currentIntent.id)); $('receipt').textContent = JSON.stringify(result, null, 2); if (['FILLED', 'PARTIAL', 'BLOCKED'].includes(result.status)) lockInputs(false); } }
   catch (error) { $('executionMessage').textContent = error.message; }
+});
+$('loadSpending').addEventListener('click', async () => {
+  try { $('spending').hidden = false; $('spending').textContent = JSON.stringify(await api('/policies/' + encodeURIComponent(policy.id) + '/spending'), null, 2); }
+  catch (error) { $('spending').textContent = error.message; }
 });
 $('loadHistory').addEventListener('click', async () => {
   try { $('history').hidden = false; $('history').textContent = JSON.stringify(await api('/executions?limit=20'), null, 2); }

@@ -17,6 +17,8 @@ services:
       OWNER_TOKEN: "${OWNER_TOKEN:?set OWNER_TOKEN in .env (the password for policy changes)}"
       API_KEY_RESEND: ${API_KEY_RESEND:-}   # the waitlist form; without it, the form says it is not configured
       CHAT_PER_MINUTE: ${CHAT_PER_MINUTE:-4}
+      MANDATE_USD_RPC_URL: ${MANDATE_USD_RPC_URL:-https://bsc-dataseed.bnbchain.org}
+      MANDATE_USD_FEEDS: ${MANDATE_USD_FEEDS:-}
       MANDATE_ANALYTICS_ENABLED: ${MANDATE_ANALYTICS_ENABLED:-false}
       MANDATE_SANDBOX_FUNDING_ENABLED: ${MANDATE_SANDBOX_FUNDING_ENABLED:-true}
       MANDATE_API_KEYS: ${MANDATE_API_KEYS:-[]}

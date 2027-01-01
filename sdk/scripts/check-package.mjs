@@ -27,10 +27,13 @@ try {
   assert.equal(installed.publishConfig.access, 'public'); assert.equal(installed.types, './dist/index.d.ts');
   assert.deepEqual(installed.dependencies ?? {}, {});
   writeFileSync(join(scratch, 'consumer.ts'), `
-import { Mandate, MandateError, type PolicyConfiguration, type WalletAdapter } from '${manifest.name}';
+import { Mandate, MandateError, type PolicyConfiguration, type PolicyConstraints, type PolicySpending, type WalletAdapter } from '${manifest.name}';
 const configuration: PolicyConfiguration = { maxSlippageBps: 30, perTradeCap: { WBNB: '1' } };
 const client = new Mandate({ environment: 'sandbox' });
 void client.policies.create(configuration);
+const constraints: PolicyConstraints = { maxTradeUSD: "10.000001", dailyLimitUSD: "20", dailyTokenCap: { WBNB: "1" }, allowedProtocols: ["PancakeSwap V2"] };
+void client.policies.updateConstraints("policy-1", 1, constraints);
+const spending: Promise<PolicySpending> = client.policies.spending("policy-1"); void spending;
 const acceptsAdapter = (adapter: WalletAdapter) => adapter.getAddress();
 void acceptsAdapter; void MandateError;
 // @ts-expect-error mainnet execution is unavailable
