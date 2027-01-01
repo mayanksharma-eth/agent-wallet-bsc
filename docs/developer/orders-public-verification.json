@@ -409,5 +409,18 @@
       }
     ],
     "remainingPermit2Allowance": "0"
+  },
+  "deployment": {
+    "release": "mandate-orders-20270101T125555Z",
+    "commit": "e6890f604991aebad5575c18ed8c8f3b968e0375",
+    "sha256": "2fa239d195441eeb8b530287358d01c3ea0082cd0c1c30aec5e02751b747877f",
+    "image": "sha256:aac93af81ff71d222694d41af7805ebdeb9560423bd2947cb7c0c0840a833d1c",
+    "ordersEnabled": true,
+    "privateServicesPreserved": true,
+    "environmentPreserved": true,
+    "consistentDatabaseBackupPresent": true,
+    "temporarySshRulesRemaining": 0,
+    "landingCommit": "57a0516517d5c43f507ec336b397fbca249c8f68",
+    "landingProductionVerified": true
   }
 }

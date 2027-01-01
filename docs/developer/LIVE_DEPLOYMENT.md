@@ -188,3 +188,16 @@ For feature rollback after tenant orders exist, disable
 current database/evidence. Do not restore an older app lacking scoped-order
 isolation against a database containing tenant orders. Disabling the feature
 does not revoke signatures already issued; inspect and resolve active orders.
+
+
+Portal `57a0516517d5c43f507ec336b397fbca249c8f68` is deployed through the existing
+Vercel integration. Lint, optimized production build and all 21 landing tests
+passed. Public `/`, `/docs` and `/docs/api` were checked for the live tenant-order
+availability text and generated lifecycle endpoints. The backend evidence commit
+`ced0191` passed all five CI jobs.
+
+The remote environment file matches its protected pre-release backup; a
+consistent nonempty H2 backup and private backup directory were verified. The
+temporary exact-workstation SSH rule was removed; a fresh OCI read confirmed zero
+matching rules. Local review app and newly created test nodes were stopped after
+saving fork state. Pre-existing local nodes and public services were preserved.
