@@ -1,0 +1,24 @@
+{
+  "testedAt": "2027-01-01T15:47:22.581Z",
+  "baseUrl": "http://127.0.0.1:18087",
+  "checks": [
+    "1440px light homepage creates the exact locked policy and opens session order controls without wallet requests",
+    "1440px existing policy session resumes through the homepage",
+    "1440px shared trading demo remains served separately",
+    "390px dark homepage creates the exact locked policy and opens session order controls without wallet requests",
+    "390px existing policy session resumes through the homepage",
+    "390px shared trading demo remains served separately"
+  ],
+  "policies": [
+    {
+      "policyId": "79374e91-c5bf-4c12-8649-0d906e52249c",
+      "expiresAt": 1798822041
+    },
+    {
+      "policyId": "259dcade-94a4-4fb8-bfca-868d80a1dc58",
+      "expiresAt": 1798822042
+    }
+  ],
+  "pageErrors": [],
+  "scope": "Real session creation and navigation only; no wallet connection, signature, funding or transaction was requested."
+}

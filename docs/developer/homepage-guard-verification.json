@@ -1,0 +1,12 @@
+{
+  "testedAt": "2027-01-01T15:45:57.138Z",
+  "fixture": "Static source with intercepted API responses; no financial requests",
+  "checks": [
+    "Opening the new root creates no session or financial operation automatically",
+    "Primary setup and shared-demo navigation remain visible at 320/390/768/1280/1440px",
+    "One explicit session creation per attempt; failures are surfaced without automatic retries",
+    "Cross-origin handoff destinations are refused",
+    "Existing valid session is resumed only through an explicit link",
+    "Wrong-chain backend cannot enable session creation"
+  ]
+}

@@ -7,7 +7,8 @@
     "build": "node build.mjs",
     "test": "node --test test/*.test.mjs",
     "test:ui": "node test/browser-ui.mjs",
-    "test:order-ui-guards": "node test/order-ui-guards.mjs"
+    "test:order-ui-guards": "node test/order-ui-guards.mjs",
+    "test:home-guards": "node test/home-guards.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

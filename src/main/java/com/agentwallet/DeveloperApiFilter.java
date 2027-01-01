@@ -67,7 +67,7 @@ public class DeveloperApiFilter extends OncePerRequestFilter {
         if (origins.contains("*") || origins.contains("null")) throw new IllegalArgumentException("CORS requires explicit origins.");
     }
     private static boolean sandboxPage(HttpServletRequest request) {
-        return Set.of("/sandbox.html","/developer.html").contains(org.springframework.web.util.UrlPathHelper.defaultInstance.getPathWithinApplication(request));
+        return Set.of("/","/index.html","/sandbox.html","/developer.html").contains(org.springframework.web.util.UrlPathHelper.defaultInstance.getPathWithinApplication(request));
     }
     @Override protected boolean shouldNotFilter(HttpServletRequest request) {
         return !org.springframework.web.util.UrlPathHelper.defaultInstance.getPathWithinApplication(request).startsWith("/v1/") && !sandboxPage(request);

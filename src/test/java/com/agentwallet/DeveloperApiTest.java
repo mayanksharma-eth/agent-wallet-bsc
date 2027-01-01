@@ -68,6 +68,14 @@ class DeveloperApiTest {
         response(postJson("/v1/intents/"+id+"/authorize","{\"signature\":\""+signature+"\"}","alpha",UUID.randomUUID().toString()),200);
         return signature;
     }
+    @Test void homepageAndSessionPagesKeepStrictBrowserHeadersWithoutBlockingTheSharedDemo() throws Exception {
+        for(String path:List.of("/","/index.html","/sandbox.html","/developer.html")) {
+            api.perform(get(path)).andExpect(header().string("X-Frame-Options","DENY"))
+                    .andExpect(header().string("Cache-Control","no-store"))
+                    .andExpect(header().string("Content-Security-Policy",org.hamcrest.Matchers.containsString("frame-ancestors 'none'")));
+        }
+        api.perform(get("/trading.html")).andExpect(header().doesNotExist("Content-Security-Policy"));
+    }
     @Test void credentialsScopesAndTenantOwnershipAreIndependent() throws Exception {
         response(postJson("/v1/policies",POLICY,null,"abcdefgh"),401);
         response(get("/v1/orders").header("Authorization","Bearer alpha"),404);
